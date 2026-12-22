@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import codecs
 import dataclasses
+import hashlib
+import json
 import re
 import signal
 import sys
+import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from itertools import chain, repeat
@@ -44,6 +47,7 @@ MODES = [
     ("Metric (Z in meters)", "metric"),
     ("Inverse (1/Z, in 1/m)", "inverse"),
 ]
+MAX_SHOTS = 300  # shots whose settings are remembered
 PHASES = {"Reading": (0, 20), "Depth": (20, 25), "Writing": (45, 55)}
 PROGRESS = re.compile(r"(Reading|Depth|Metric scale|Writing):\s+(\d+)%\|.*?\|\s*(\d+)/(\d+)")
 
@@ -383,6 +387,7 @@ class Window(QMainWindow):
         self.proc: QProcess | None = None
         self.cancelled = False
         self.matte_key = self.loaded_key = self.old_clip = None
+        self.opened = False  # the current shot opened at least once: its settings are worth saving
         self.play = QTimer(self, timeout=self._advance)
         self.reload_timer = QTimer(self, singleShot=True, interval=500, timeout=self._reload)
         self.matte_timer = QTimer(self, singleShot=True, interval=400, timeout=self._load_matte)
@@ -419,6 +424,7 @@ class Window(QMainWindow):
         self.statusBar().addWidget(self.position)
         self._menus()
         self._sync()
+        self.defaults = self._shot_state()
         self.resize(1500, 1000)
         if geometry := self.prefs.value("geometry"):
             self.restoreGeometry(geometry)
@@ -439,6 +445,7 @@ class Window(QMainWindow):
         add(m, "Open video or sequence…", self._ask_source, "Ctrl+O")
         add(m, "Open matte…", self._ask_matte, "Ctrl+M")
         add(m, "Open existing Z…", self._ask_z)
+        add(m, "Reset shot settings", self._reset_shot)
         m.addSeparator()
         add(m, "Quit", self.close, "Ctrl+Q")
         m = self.menuBar().addMenu("&View")
@@ -714,6 +721,9 @@ class Window(QMainWindow):
         self.with_rgb = QCheckBox("Include original channels")
         self.with_rgb.setToolTip("RGB, metadata and Z in a single EXR")
         form.addRow(self.with_rgb)
+        self.half = QCheckBox("16-bit Z")
+        self.half.setToolTip("Much smaller files, with less precision in distant Z")
+        form.addRow(self.half)
         self.preview = QCheckBox("Create review MP4")
         form.addRow(self.preview)
         self.overwrite = QCheckBox("Overwrite existing EXRs")
@@ -816,7 +826,10 @@ class Window(QMainWindow):
         if self.proc:
             self.error("A process is running. Wait for it to finish or cancel it")
             return
+        self._save_shot()
+        self.opened = False
         self.source = as_sequence(path)
+        self.clip = None  # what is restored belongs to the new shot, not to this one
         self.prefs.setValue("folder", str(Path(path).parent))
         self._stop_job("matte")
         self._stop_job("z")
@@ -828,7 +841,10 @@ class Window(QMainWindow):
         self._set_refs([])
         self.span = None
         self.output.setText(str(default_output(Path(self.source))))
-        self.clip = None
+        self.overwrite.setChecked(False)
+        if state := self._saved_shot():
+            self._apply_state(state)
+            self.log("Settings of this shot restored. To start over: File > Reset shot settings")
         self.viewer.fit()
         self._reload()
 
@@ -844,6 +860,7 @@ class Window(QMainWindow):
         if self.proc:
             self.reload_timer.start()  # the shot does not change under a running process
             return
+        self.reload_timer.stop()
         self.loaded_key = self._input_key()
         self.stop_play()
         self.rgb.clear()
@@ -858,6 +875,7 @@ class Window(QMainWindow):
     def _opened(self, clip) -> None:
         old = self.old_clip
         self.clip = clip
+        self.opened = True
         self.matte_key = None
         if old and old.frames != clip.frames:
             if self.refs or self.span:
@@ -866,6 +884,7 @@ class Window(QMainWindow):
             self._set_refs([])
             self._stop_job("z")
             self.z.clear()
+        self._drop_invalid()
         keep = self.frame
         self.viewer.size_px = (clip.width, clip.height)
         self.viewer.message = ""
@@ -942,6 +961,106 @@ class Window(QMainWindow):
             "matte", matte_work(text, clip, key[1], key[2]),
             lambda channel: self.log(f"Matte: channel '{channel}'"), got,
         )
+
+    # Settings of each shot. "Overwrite" is left out on purpose: it must be a decision every time.
+
+    def _fields(self) -> tuple[dict, dict, dict, dict]:
+        combos = {"mode": self.mode, "cuts": self.cuts, "lens": self.lens}
+        checks = {
+            "missing": self.missing, "invert": self.invert, "refine": self.refine,
+            "with_rgb": self.with_rgb, "half": self.half, "preview": self.preview,
+        }
+        numbers = {
+            "exposure": self.exposure, "start": self.start, "max_distance": self.max_distance,
+            "size": self.size_px, "focal": self.focal, "sensor": self.sensor,
+            "meters": self.meters, "matte_offset": self.matte_offset,
+        }
+        texts = {
+            "cut_list": self.cut_list, "matte": self.matte, "matte_channel": self.matte_channel,
+            "output": self.output, "colorspace": self.colorspace.lineEdit(),
+        }
+        return combos, checks, numbers, texts
+
+    def _shot_state(self) -> dict:
+        combos, checks, numbers, texts = self._fields()
+        return {
+            **{k: w.currentData() for k, w in combos.items()},
+            **{k: w.isChecked() for k, w in checks.items()},
+            **{k: w.value() for k, w in numbers.items()},
+            **{k: w.text() for k, w in texts.items()},
+            "refs": self.refs, "span": self.span, "frame": self.frame,
+        }
+
+    def _apply_state(self, state: dict) -> None:
+        combos, checks, numbers, texts = self._fields()
+        for k, w in combos.items():
+            w.setCurrentIndex(max(0, w.findData(state[k])))
+        for k, w in checks.items():
+            w.setChecked(state[k])
+        for k, w in numbers.items():
+            w.setValue(state[k])
+        for k, w in texts.items():
+            w.setText(state[k])
+        self.span = tuple(state["span"]) if state["span"] else None
+        self.frame = state["frame"]
+        self._set_refs([list(r) for r in state["refs"]])
+
+    def _shot_key(self) -> str:
+        path = str(Path(self.source).expanduser().absolute())
+        return "shots/" + hashlib.sha256(path.encode()).hexdigest()[:24]
+
+    def _save_shot(self) -> None:
+        if not self.opened:
+            return
+        self.prefs.setValue(self._shot_key(), json.dumps([time.time(), self._shot_state()]))
+        self.prefs.beginGroup("shots")
+        keys = self.prefs.childKeys()
+        if len(keys) > MAX_SHOTS:
+            keys.sort(key=lambda k: self._decode(self.prefs.value(k))[0])
+            for k in keys[: len(keys) - MAX_SHOTS]:
+                self.prefs.remove(k)
+        self.prefs.endGroup()
+
+    def _decode(self, text) -> tuple[float, dict]:
+        """(date, settings). Missing ones, or all if it cannot be read, take their default value."""
+        try:
+            date, state = json.loads(text)
+            good = {
+                k: v for k, v in state.items()
+                if k in self.defaults
+                and (k == "span" or isinstance(v, type(self.defaults[k])))
+            }
+            return float(date), {**self.defaults, **good}
+        except (TypeError, ValueError, AttributeError):
+            return 0.0, {}
+
+    def _saved_shot(self) -> dict:
+        return self._decode(self.prefs.value(self._shot_key()))[1]
+
+    def _reset_shot(self) -> None:
+        if not self.source:
+            return
+        if self.proc:
+            self.error("A process is running. Wait for it to finish or cancel it")
+            return
+        self.prefs.remove(self._shot_key())
+        self.opened = False
+        self._apply_state(self.defaults)
+        self.open_source(self.source)
+
+    def _drop_invalid(self) -> None:
+        """Saved points and range that do not exist in the shot, if its files changed."""
+        clip = self.clip
+        refs = [
+            r for r in self.refs
+            if r[0] in clip.frames and 0 <= r[1] < clip.width and 0 <= r[2] < clip.height
+        ]
+        if len(refs) != len(self.refs):
+            self.log("Points outside the shot removed")
+            self._set_refs(refs)
+        if self.span and not self._work_frames():
+            self.log("Range outside the shot removed")
+            self.span = None
 
     # Dialogs
 
@@ -1191,7 +1310,9 @@ class Window(QMainWindow):
         if not self.refine.isChecked():
             args.append("--no-refine")
         args.append(f"--size={self.size_px.value()}")
-        for box, flag in ((self.with_rgb, "--with-rgb"), (self.overwrite, "--overwrite")):
+        for box, flag in (
+            (self.with_rgb, "--with-rgb"), (self.half, "--half"), (self.overwrite, "--overwrite")
+        ):
             if box.isChecked():
                 args.append(flag)
         if self.preview.isChecked():
@@ -1212,6 +1333,7 @@ class Window(QMainWindow):
         except MediaError as e:
             self.error(str(e))
             return
+        self._save_shot()
         self._stop_job("z")  # it will be rewritten
         self.z.clear()
         self._refresh()
@@ -1287,6 +1409,7 @@ class Window(QMainWindow):
         self._sync()
 
     def closeEvent(self, e) -> None:
+        self._save_shot()
         self.stop_play()
         self.reload_timer.stop()
         self.matte_timer.stop()

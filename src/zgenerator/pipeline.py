@@ -24,6 +24,7 @@ from . import __version__, models, refine, shots
 from .media import VIDEO_EXT, Clip, Matte, MediaError, frame_path, prefetch, split_pattern
 
 KEY_ATTR = "zgen:key"
+HALF_MAX = 65504.0
 LOSSY = ("dwa", "b44", "pxr24")
 
 
@@ -49,6 +50,7 @@ class Settings:
     cuts: str = "auto"  # auto | none | "1050,1100"
     refine: bool = True
     with_rgb: bool = False
+    half: bool = False  # Z in 16-bit float
     preview: Path | None = None
     overwrite: bool = False
     keep_cache: bool = False
@@ -128,11 +130,14 @@ def _read_key(path: Path) -> str | None:
         inp.close()
 
 
-def _write_exr(path: Path, z: np.ndarray, attrs: dict, rgb: np.ndarray | None = None) -> None:
+def _write_exr(
+    path: Path, z: np.ndarray, attrs: dict, rgb: np.ndarray | None = None, half: bool = False
+) -> None:
     h, w = z.shape
+    z_type = oiio.HALF if half else oiio.FLOAT
     pixels = z[..., None]
     if rgb is None:
-        spec = oiio.ImageSpec(w, h, 1, oiio.FLOAT)
+        spec = oiio.ImageSpec(w, h, 1, z_type)
         spec.channelnames = ("Z",)
         spec.z_channel = 0
     else:
@@ -142,7 +147,7 @@ def _write_exr(path: Path, z: np.ndarray, attrs: dict, rgb: np.ndarray | None = 
         spec = oiio.ImageSpec(w, h, 4, oiio.FLOAT)
         spec.channelnames = ("R", "G", "B", "Z")
         spec.channelformats = tuple(
-            oiio.TypeDesc(t) for t in (oiio.HALF, oiio.HALF, oiio.HALF, oiio.FLOAT)
+            oiio.TypeDesc(t) for t in (oiio.HALF, oiio.HALF, oiio.HALF, z_type)
         )
         spec.alpha_channel, spec.z_channel = -1, 3
     spec.attribute("compression", "zip")
@@ -164,7 +169,9 @@ def _save(path: Path, spec: oiio.ImageSpec, pixels: np.ndarray, attrs: dict) -> 
     os.replace(tmp, path)  # atomic: never leaves a partial EXR under the final name
 
 
-def _write_combined(path: Path, z: np.ndarray, attrs: dict, source: Path) -> None:
+def _write_combined(
+    path: Path, z: np.ndarray, attrs: dict, source: Path, half: bool = False
+) -> None:
     """Copies the source EXR with all its channels and metadata, and adds Z."""
     inp = oiio.ImageInput.open(str(source))
     if inp is None:
@@ -184,7 +191,7 @@ def _write_combined(path: Path, z: np.ndarray, attrs: dict, source: Path) -> Non
     out = spec.copy()
     out.nchannels += 1
     out.channelnames = (*spec.channelnames, "Z")
-    out.channelformats = (*formats, oiio.TypeDesc(oiio.FLOAT))
+    out.channelformats = (*formats, oiio.TypeDesc(oiio.HALF if half else oiio.FLOAT))
     out.z_channel = spec.nchannels
     out.tile_width = out.tile_height = out.tile_depth = 0
     if str(spec.getattribute("compression") or "").startswith(LOSSY):
@@ -250,6 +257,8 @@ def run(clip: Clip, cfg: Settings, log=print) -> None:
             raise MediaError(f"--ref-distance: ({ref.x:g}, {ref.y:g}) is outside the image")
     if cfg.mode != "relative" and cfg.invert:
         raise MediaError("--invert only applies to --mode relative")
+    if cfg.half and cfg.mode == "metric" and cfg.max_distance > HALF_MAX:
+        raise MediaError(f"--half cannot store more than {HALF_MAX:g} m: lower --max-distance")
     if cfg.device == "cuda" and not torch.cuda.is_available():
         raise MediaError("No CUDA GPU available. Use --device cpu (much slower)")
 
@@ -270,7 +279,7 @@ def run(clip: Clip, cfg: Settings, log=print) -> None:
     out_key = _hash(
         source_key, cfg.mode, cfg.invert, cfg.focal_ratio, cfg.max_distance, cfg.cuts, cfg.refine,
         [str(r) for r in cfg.refs], cfg.matte.fingerprint() if cfg.matte else None,
-        cfg.with_rgb,
+        cfg.with_rgb, cfg.half,
     )
     todo = []
     for i, p in enumerate(outputs):
@@ -479,6 +488,8 @@ def _render(clip: Clip, cache, ranges, maps, outputs, todo, key, cfg: Settings) 
             z = _apply(full, m, cfg)
             if not torch.isfinite(z).all():
                 raise RuntimeError(f"Non-finite values in frame {clip.frames[i]}")
+            if cfg.half:
+                z = z.clamp_max(HALF_MAX)
             z = z.cpu().numpy()
             attrs = {
                 KEY_ATTR: key,
@@ -493,10 +504,10 @@ def _render(clip: Clip, cache, ranges, maps, outputs, todo, key, cfg: Settings) 
                 **{f"zgen:{k}": float(v) for k, v in m.items()},
             }
             if from_exr:
-                job = pool.submit(_write_combined, outputs[i], z, attrs, clip.files[i])
+                job = pool.submit(_write_combined, outputs[i], z, attrs, clip.files[i], cfg.half)
             else:
                 rgb = img if cfg.with_rgb else None
-                job = pool.submit(_write_exr, outputs[i], z, attrs, rgb)
+                job = pool.submit(_write_exr, outputs[i], z, attrs, rgb, cfg.half)
             writes.append(job)
             if len(writes) >= 16:
                 writes.pop(0).result()

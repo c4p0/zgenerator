@@ -148,3 +148,84 @@ def test_result_uses_the_range_that_was_run(window, plate):
     w.old_clip = w.clip
     w._opened(dataclasses.replace(w.clip, frames=[f + 100 for f in w.clip.frames]))
     assert not w.z and w.span is None  # different numbering: the previous Z no longer applies
+
+
+def test_settings_of_each_shot(window, plate, tmp_path):
+    w = window
+    load(w, plate)
+    w.mode.setCurrentIndex(w.mode.findData("metric"))
+    w.lens.setCurrentIndex(w.lens.findData("--focal-mm"))
+    w.focal.setValue(50)
+    w.exposure.setValue(1.5)
+    w.colorspace.setCurrentText("linear")
+    w.half.setChecked(True)
+    w.overwrite.setChecked(True)
+    w.output.setText(str(tmp_path / "mine.####.exr"))
+    wait(lambda: w.clip and w.clip.colorspace == "linear" and len(w.rgb) == 6)
+    w._set_refs([[1003, 10, 20, 3.5]])
+    w.span = (1002, 1004)
+    w._goto_frame(1003)
+    before = w._shot_state()
+
+    other = tmp_path / "other"
+    other.mkdir()
+    for f in (1, 2):
+        (other / f"b.{f}.png").write_bytes((plate / "sh.1001.png").read_bytes())
+    w.open_source(str(other / "b.1.png"))
+    wait(lambda: w.clip and len(w.rgb) == 2)
+    assert w.refs == [] and w.span is None and not w.overwrite.isChecked()
+    w.mode.setCurrentIndex(w.mode.findData("relative"))
+    w.close()
+
+    w2 = gui.Window()  # another session
+    try:
+        w2.show()
+        w2.open_source(str(plate / "sh.1001.png"))
+        wait(lambda: w2.clip and len(w2.rgb) == 6)
+        assert w2._shot_state() == before
+        assert not w2.overwrite.isChecked()
+        assert not w2.reload_timer.isActive()  # opened only once
+        a = cli.build_parser().parse_args(w2.arguments())
+        assert (a.focal_mm, a.half, a.frames, a.colorspace) == (50, True, (1002, 1004), "linear")
+
+        # The files changed: what no longer exists is dropped.
+        w2.open_source(str(other / "b.1.png"))
+        wait(lambda: w2.clip and len(w2.rgb) == 2)
+        for f in (1001, 1002, 1003, 1004):
+            (plate / f"sh.{f}.png").unlink()
+        w2.open_source(str(plate / "sh.1005.png"))
+        wait(lambda: w2.clip and len(w2.rgb) == 2)
+        assert w2.refs == [] and w2.span is None and w2.focal.value() == 50
+
+        w2._reset_shot()
+        wait(lambda: w2.clip and len(w2.rgb) == 2)
+        assert w2.focal.value() == 35 and w2.mode.currentData() == "relative"
+        assert w2.output.text() == str(plate / "zgen" / "sh_z.####.exr")
+    finally:
+        w2.close()
+
+
+@pytest.mark.parametrize("text", ["", "{", "[1]", "[1, 2]", '[1, {"focal": "x", "refs": 3, "new": 1}]'])
+def test_damaged_settings_are_ignored(window, plate, text):
+    w = window
+    w.source = str(plate / "sh.####.png")
+    w.prefs.setValue(w._shot_key(), text)
+    load(w, plate)
+    assert w.focal.value() == 35 and w.refs == [] and messages(w) == []
+
+
+def test_only_the_latest_shots_are_kept(window, plate, monkeypatch):
+    monkeypatch.setattr(gui, "MAX_SHOTS", 3)
+    w = window
+    load(w, plate)
+    real = w.source
+    for i in range(5):
+        w.source = f"/x/{i}.mov"
+        w._save_shot()
+        time.sleep(0.002)
+    kept = []
+    for i in range(5):
+        w.source = f"/x/{i}.mov"
+        kept.append(bool(w._saved_shot()))
+    w.source = real
+    assert kept == [False, False, True, True, True]

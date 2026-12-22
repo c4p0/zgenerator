@@ -691,3 +691,25 @@ def test_bad_ocio_and_range_messages(seq, tmp_path, monkeypatch, capsys):
     assert run(seq, tmp_path / "o/z.####.exr", "--colorspace", "ARRI LogC4") == 1
     assert "$OCIO" in capsys.readouterr().err
     assert run(seq, tmp_path / "o/z.####.exr") == 0  # linear: does not need OCIO
+
+
+@pytest.mark.parametrize("extra", [(), ("--with-rgb",)])
+def test_half_z(tmp_path, seq, extra):
+    src = str(seq / "p.####.exr")
+    assert run(src, tmp_path / "f/z.#.exr", "--frames", "1001-1003", *extra) == 0
+    assert run(src, tmp_path / "h/z.#.exr", "--frames", "1001-1003", "--half", *extra) == 0
+    a, sa = read(tmp_path / "f/z.1002.exr")
+    b, sb = read(tmp_path / "h/z.1002.exr")
+    i = list(sb.channelnames).index("Z")
+    assert (sa.channelformat(i), sb.channelformat(i)) == (oiio.FLOAT, oiio.HALF)
+    np.testing.assert_allclose(b[..., i], a[..., i], atol=2.5e-4)
+    if extra:  # the source channels keep their type
+        assert sb.channelformat(0) == sa.channelformat(0)
+    # 16 and 32 bits are different results: they are not mixed when resuming.
+    assert run(src, tmp_path / "h/z.#.exr", "--frames", "1001-1003", *extra) == 1
+
+
+def test_half_rejects_what_it_cannot_store(tmp_path, seq, capsys):
+    args = ("--half", "--mode", "metric", "--hfov", "50", "--max-distance", "70000")
+    assert run(seq, tmp_path / "z.#.exr", *args) == 1
+    assert "--half cannot store" in capsys.readouterr().err

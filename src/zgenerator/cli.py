@@ -66,7 +66,7 @@ class _ListColorspaces(argparse.Action):
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="zgen",
-        description="Generates a Z channel (32-bit float EXR) from a video or an image sequence.",
+        description="Generates a Z channel (EXR, 32-bit float by default) from a video or an image sequence.",
     )
     p.add_argument("input", help="video, shot.####.exr, shot.%%04d.png, folder or image")
     p.add_argument("-o", "--output", required=True, type=Path, help="e.g. out/shot.####.exr")
@@ -81,6 +81,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--with-rgb",
         action="store_true",
         help="add Z to the original channels, in a single EXR",
+    )
+    p.add_argument(
+        "--half",
+        action="store_true",
+        help="Z in 16-bit float: much smaller files, with less precision in distant Z",
     )
     p.add_argument("--preview", type=Path, help="MP4 with RGB and Z side by side")
 
@@ -174,6 +179,7 @@ def main(argv: list[str] | None = None) -> int:
                 cuts=a.cuts,
                 refine=not a.no_refine,
                 with_rgb=a.with_rgb,
+                half=a.half,
                 preview=a.preview and a.preview.expanduser(),
                 overwrite=a.overwrite,
                 keep_cache=a.keep_cache,

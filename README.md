@@ -1,6 +1,6 @@
 # zgenerator
 
-Generates a Z channel (32-bit float EXR, channel `Z`) from a video or an image sequence.
+Generates a Z channel (EXR, 32-bit float by default, channel `Z`) from a video or an image sequence.
 
 ## Installation
 
@@ -11,7 +11,7 @@ Linux and an NVIDIA GPU with 6 GB of free VRAM (recommended).
 Download the `.deb` from [Releases](https://github.com/c4p0/zgenerator/releases) and install it:
 
 ```bash
-sudo apt install ./zgenerator_0.4.5_amd64.deb
+sudo apt install ./zgenerator_0.4.6_amd64.deb
 zgen-setup
 ```
 
@@ -55,6 +55,12 @@ uv run zgen-view shot.mov "out/shot.####.exr" --start-frame 1001
 `relative` is proportional to 1/Z except for an unknown offset: it is not linear distance.
 Range and scale are constant within each shot; they are not comparable between shots.
 
+## File size
+
+`--half` writes Z in 16-bit float. Files are much smaller: a 4K frame went from 24.8 to 1.4 MB. The
+error in `relative` mode is below 0.00025. In `metric` mode precision drops with distance: steps of
+about 6 cm at 100 m. The default is 32-bit.
+
 ## Real scale from a measured distance
 
 ```bash
@@ -96,6 +102,8 @@ Matte and Output tabs on the right.
 - Cancelling keeps the finished work; running again with the same settings resumes.
 - The viewer uses 1280 px proxies. The Z value under the cursor is approximate; the EXR is written
   at the original resolution.
+- The settings of each shot are remembered: mode, camera, points, range, matte and output.
+  File > Reset shot settings goes back to the defaults. *Overwrite existing EXRs* is never remembered.
 - F1 shows the shortcuts.
 
 ## Z inside the original EXR
@@ -153,7 +161,7 @@ RTX 5070 and a 24-thread CPU, 4K H.264 MXF in S-Log3: 100 frames in 13 s and 423
 ## Tests
 
 ```bash
-uv run pytest                                               # no GPU
+uv run pytest                                               # no GPU; also runs on GitHub
 blender -b --factory-startup -P tests/blender/make_gt.py -- /tmp/gt 48
 uv run python tests/blender/evaluate.py /tmp/gt             # error against true Z, with GPU
 ```

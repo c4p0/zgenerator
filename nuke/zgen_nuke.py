@@ -77,6 +77,10 @@ def create():
         nuke.Boolean_Knob("z_rgb", "include original channels"),
         "A single EXR with the source and Z. Otherwise Z only, joined with a Copy",
     )
+    add(
+        nuke.Boolean_Knob("z_half", "16-bit Z"),
+        "Much smaller files, with less precision in distant Z",
+    )
     add(nuke.Text_Knob("z_d1", "camera (metric and inverse)"))
     add(nuke.Double_Knob("z_focal", "focal length mm"), "0 = unknown").setRange(0, 200)
     add(nuke.Double_Knob("z_sensor", "sensor width mm")).setRange(5, 60)
@@ -182,6 +186,8 @@ def build_command(node):
     args += ["--cuts", node["z_cuts"].value() or "none"]
     if node["z_rgb"].value():
         args.append("--with-rgb")
+    if "z_half" in node.knobs() and node["z_half"].value():  # nodes from before 0.4.6 lack it
+        args.append("--half")
     if node["z_overwrite"].value():
         args.append("--overwrite")
     matte = node["z_matte"].value().strip()
