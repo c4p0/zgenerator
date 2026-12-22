@@ -1,0 +1,49 @@
+[project]
+name = "zgenerator"
+version = "0.4.3"
+description = "Genera un canal Z (EXR float) desde una secuencia de imágenes o un video"
+requires-python = ">=3.12,<3.13"
+readme = "README.md"
+authors = [{ name = "Hector Capossiello" }]
+license = "AGPL-3.0-only AND Apache-2.0"
+license-files = ["LICENSE", "src/zgenerator/vendor/*/LICENSE"]
+dependencies = [
+    "torch>=2.7",
+    "torchvision",
+    "numpy",
+    "opencv-python-headless",
+    "OpenImageIO>=3.0",
+    "einops",
+    "easydict",
+    "huggingface-hub",
+    "safetensors",
+    "tqdm",
+    "pyside6-essentials>=6.12.1",
+]
+
+[project.scripts]
+zgen = "zgenerator.cli:main"
+zgen-view = "zgenerator.viewer:main"
+zgen-gui = "zgenerator.gui:main"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/zgenerator"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+torchvision = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
