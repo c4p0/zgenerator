@@ -713,3 +713,17 @@ def test_half_rejects_what_it_cannot_store(tmp_path, seq, capsys):
     args = ("--half", "--mode", "metric", "--hfov", "50", "--max-distance", "70000")
     assert run(seq, tmp_path / "z.#.exr", *args) == 1
     assert "--half cannot store" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="no ffmpeg")
+def test_rotated_video(tmp_path):
+    """Phone footage: stored lying down, with a rotation that ffmpeg applies when decoding."""
+    a, b = str(tmp_path / "a.mp4"), str(tmp_path / "b.mp4")
+    ff = ["ffmpeg", "-v", "error", "-y"]
+    subprocess.run([*ff, "-f", "lavfi", "-i", f"testsrc2=s={W}x{H}:d=0.2", a], check=True)
+    new = subprocess.run([*ff, "-display_rotation", "90", "-i", a, "-c", "copy", b], capture_output=True)
+    if new.returncode:  # before ffmpeg 6
+        subprocess.run([*ff, "-i", a, "-c", "copy", "-metadata:s:v:0", "rotate=90", b], check=True)
+    clip = media.open_clip(b)
+    assert (clip.width, clip.height) == (H, W)
+    assert next(iter(clip.read())).shape == (W, H, 3)

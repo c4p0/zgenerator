@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import queue
@@ -28,6 +29,13 @@ IMAGE_EXT = {".exr", ".dpx", ".cin", ".png", ".jpg", ".jpeg", ".tif", ".tiff", "
 LINEAR_EXT = {".exr"}
 # One packet = one frame: can be counted without decoding, and any frame can be seeked directly.
 INTRA_CODECS = {"prores", "dnxhd", "cfhd", "mjpeg", "jpeg2000", "v210", "rawvideo", "ffv1", "qtrle"}
+
+
+@functools.lru_cache(1)
+def _every_frame() -> tuple[str, str]:
+    """ffmpeg option that neither drops nor repeats frames. Before 5.1 it had another name."""
+    text = subprocess.run(["ffmpeg", "-hide_banner", "-h", "long"], capture_output=True, text=True).stdout
+    return ("-fps_mode" if "-fps_mode" in text else "-vsync", "passthrough")
 
 
 class MediaError(RuntimeError):
@@ -186,7 +194,7 @@ class Clip:
             # Still decoded, but not converted or sent through the pipe.
             trim = f"trim=start_frame={skip},"
         flags = "area" if w < self.width else "bicubic"
-        cmd += ["-i", str(self.path), "-map", "0:v:0", "-fps_mode", "passthrough"]
+        cmd += ["-i", str(self.path), "-map", "0:v:0", *_every_frame()]
         cmd += ["-vf", f"{trim}scale={w}:{h}:flags={flags}{self.matrix}"]
         cmd += ["-f", "rawvideo", "-pix_fmt", "rgb48le", "-"]
         size = w * h * 6
@@ -536,9 +544,8 @@ def _open_video(path: Path, start_frame: int, limit: int | None = None) -> Clip:
         raise MediaError(f"Does not exist: {path}")
     if missing := [t for t in ("ffmpeg", "ffprobe") if shutil.which(t) is None]:
         raise MediaError(f"Not installed: {', '.join(missing)}")
-    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-of", "json"]
-    cmd += ["-show_entries", "stream=codec_name,width,height,avg_frame_rate,r_frame_rate,color_space,nb_frames"]
-    cmd += ["-show_entries", "stream_side_data=rotation", str(path)]
+    # All the fields: ffprobe 4 does not know the name of the section that holds the rotation.
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-of", "json", "-show_streams", str(path)]
     res = subprocess.run(cmd, capture_output=True, text=True)
     streams = json.loads(res.stdout or "{}").get("streams") if res.returncode == 0 else None
     if not streams:
@@ -570,7 +577,7 @@ def _open_video(path: Path, start_frame: int, limit: int | None = None) -> Clip:
 def _count_frames(path: Path, limit: int | None = None) -> int:
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-map", "0:v:0"]
     cmd += ["-frames:v", str(limit)] if limit else []
-    cmd += ["-fps_mode", "passthrough", "-progress", "-", "-f", "null", "-"]
+    cmd += [*_every_frame(), "-progress", "-", "-f", "null", "-"]
     out = subprocess.run(cmd, capture_output=True, text=True).stdout
     counts = re.findall(r"^frame=\s*(\d+)", out, flags=re.M)
     return int(counts[-1]) if counts else 0

@@ -15,7 +15,12 @@ concurrency:
 
 jobs:
   pytest:
-    runs-on: ubuntu-24.04
+    # 22.04 has ffmpeg 4.4 and 24.04 has ffmpeg 6.1
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ["ubuntu-22.04", "ubuntu-24.04"]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7

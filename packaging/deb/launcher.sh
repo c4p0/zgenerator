@@ -128,7 +128,7 @@ if [ "$NAME" = zgen-setup ]; then
     case "${1:-}" in
         "" | --yes) setup "$@" ;;
         --remove)
-            rm -rf "$VENV" "$DATA/python" "$DATA/cache"
+            rm -rf "$VENV" "$DATA/python" "$DATA/cache" "$DATA/pycache"
             rm -f "$STAMP" "$DATA/setup.lock"
             rmdir "$DATA" 2>/dev/null || true
             echo "Removed. The models stay in ~/.cache/huggingface, and your uv cache is not touched."
@@ -159,6 +159,8 @@ if ! ready; then
 fi
 
 unset PYTHONPATH PYTHONHOME
+# Never in /usr/lib: as root, those files would be left behind when the package is removed.
+export PYTHONPYCACHEPREFIX="$DATA/pycache"
 case "$NAME" in
     zgen-gui) MODULE=zgenerator.gui ;;
     zgen-view) MODULE=zgenerator.viewer ;;
