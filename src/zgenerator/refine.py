@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Hector Capossiello
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Upscale de la disparidad a resolución original, guiado por la imagen."""
+"""Upscales the disparity to the original resolution, guided by the image."""
 
 from __future__ import annotations
 
@@ -20,10 +20,10 @@ def upscale(
     sigma_color: float = 0.06,
     sigma_space: float = 1.0,
 ) -> torch.Tensor:
-    """Joint bilateral upsampling. disp: HxW; guide: 3xH'xW' en [0,1]; size: (H', W').
+    """Joint bilateral upsampling. disp: HxW; guide: 3xH'xW' in [0,1]; size: (H', W').
 
-    Cada píxel es un promedio de vecinos de baja resolución con color parecido, así que nunca
-    sale del rango local: no crea halos ni copia textura como relieve.
+    Each pixel is an average of low-resolution neighbors with a similar color, so it never
+    leaves the local range: it creates no halos and does not copy texture as relief.
     """
     h, w = size
     lo_h, lo_w = disp.shape
@@ -33,7 +33,7 @@ def upscale(
     lo_guide = F.interpolate(guide[None], size=(lo_h, lo_w), mode="area")[0]
 
     dev = disp.device
-    # El color solo decide pesos: en GPU basta fp16 y es bastante más rápido.
+    # Color only decides weights: on the GPU fp16 is enough and much faster.
     dtype = torch.float16 if dev.type == "cuda" else torch.float32
     k = 1 / (math.sqrt(2) * sigma_color)
     guide, lo_guide = (guide * k).to(dtype), (lo_guide * k).to(dtype)
@@ -42,7 +42,7 @@ def upscale(
     xs = (torch.arange(w, device=dev) + 0.5) * lo_w / w - 0.5
     y0, x0 = ys.round().long(), xs.round().long()
 
-    # Por bandas: mismo resultado, pero los temporales caben mejor en la cache de la GPU.
+    # In bands: same result, but temporaries fit the GPU cache better.
     band = 540 if dev.type == "cuda" else h
     rows = [slice(a, a + band) for a in range(0, h, band)]
     num = torch.zeros(size, device=dev)
@@ -59,15 +59,15 @@ def upscale(
                 weight = torch.exp_(diff.neg_()).float().mul_(wx).mul_(wy[s, None])
                 den[s] += weight
                 num[s].addcmul_(weight, d_col.index_select(0, yi[s]))
-    # Sin vecinos de color parecido (p. ej. detalle subpíxel) se usa el bilineal.
+    # With no neighbors of similar color (e.g. subpixel detail) the bilinear value is used.
     eps = 1e-3
     return (num + eps * base) / (den + eps)
 
 
 def guide_gain(rgb: np.ndarray, target: float = 0.8, limit: float = 8.0) -> float:
-    """Ganancia de la guía para un plano (frames uint8). Constante, para no crear flicker.
+    """Guide gain for a shot (uint8 frames). Constant, to avoid creating flicker.
 
-    En planos oscuros todos los colores se parecen y el refinado no distinguiría los bordes.
+    In dark shots all colors look alike and the refinement could not tell the edges apart.
     """
     step = max(1, len(rgb) // 24)
     white = float(np.percentile(np.asarray(rgb[::step, ::8, ::8]).max(-1), 99)) / 255
@@ -79,7 +79,7 @@ def _dilate(mask: torch.Tensor, r: int) -> torch.Tensor:
 
 
 def _fill(value: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
-    """Rellena lo no válido con lo válido más cercano, suavemente (push-pull)."""
+    """Smoothly fills invalid areas from the nearest valid ones (push-pull)."""
     v, w = [(value * valid)[None, None]], [valid.float()[None, None]]
     while max(v[-1].shape[-2:]) > 1:
         pool = lambda x: F.avg_pool2d(x, 2, ceil_mode=True, count_include_pad=False)  # noqa: E731
@@ -104,10 +104,10 @@ def upscale_matted(
     thin: int = 6,
     mixed: float = 0.15,
 ) -> torch.Tensor:
-    """Como `upscale`, pero el borde del sujeto lo pone el matte (HxW en [0,1], 1 = sujeto).
+    """Like `upscale`, but the matte sets the subject's edge (HxW in [0,1], 1 = subject).
 
-    Cerca del borde la disparidad del modelo mezcla sujeto y fondo. Esos píxeles se descartan,
-    cada lado se completa desde su interior y las dos capas se componen con el matte.
+    Near the edge the model's disparity mixes subject and background. Those pixels are dropped,
+    each side is filled from its interior, and the two layers are composited with the matte.
     """
     lo = F.interpolate(matte[None, None], size=disp.shape, mode="area")[0, 0]
     sides = (lo > 0.95, lo < 0.05)
@@ -116,17 +116,17 @@ def upscale_matted(
     cores = []
     for inside in sides:
         core = ~_dilate(~inside, margin)
-        # Partes finas sin interior (dedos, cables): se conserva lo que dijo el modelo.
+        # Thin parts with no interior (fingers, cables): keep what the model said.
         cores.append(core | (inside & ~_dilate(core, thin + margin)))
     fills = [_fill(disp, c) for c in cores]
     layers = []
     for inside, core, own, other in zip(sides, cores, fills, reversed(fills)):
-        # Dentro del margen solo se descarta lo que se desvía hacia el valor del otro lado.
+        # Within the margin, only drop what drifts towards the other side's value.
         gap = other - own
         drift = (disp - own) * gap.sign() / gap.abs().clamp_min(1e-6)
         valid = core | (inside & (drift < mixed))
         layers.append(upscale(_fill(disp, valid), guide, size))
     fg, bg = layers
-    # Un Z intermedio no pertenece a ninguna superficie: se estrecha la transición del matte.
+    # An in-between Z belongs to no surface: tighten the matte's transition.
     alpha = ((matte - 0.25) / 0.5).clamp(0, 1)
     return bg + (fg - bg) * alpha * alpha * (3 - 2 * alpha)

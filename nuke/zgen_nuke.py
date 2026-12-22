@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Hector Capossiello
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Nodo ZGen: genera un canal Z del Read conectado, sin salir de Nuke.
+"""ZGen node: generates a Z channel from the connected Read without leaving Nuke.
 
-Instalación, en ~/.nuke/init.py:
-    nuke.pluginAddPath("/ruta/a/zgenerator/nuke")
+Installation, in ~/.nuke/init.py:
+    nuke.pluginAddPath("/path/to/zgenerator/nuke")
 """
 
 import os
@@ -17,7 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ZGEN = os.environ.get("ZGEN_BIN") or os.path.join(ROOT, ".venv", "bin", "zgen")
 MOVIES = (".mov", ".mp4", ".mkv", ".avi", ".mxf", ".webm", ".m4v", ".mpg", ".mpeg", ".ts")
 
-# Nombres de la gestión de color propia de Nuke -> nombres de zgen (OCIO studio config).
+# Names from Nuke's own color management -> zgen names (OCIO studio config).
 NUKE_SPACES = {
     "linear": "linear",
     "srgb": "srgb",
@@ -33,8 +33,8 @@ NUKE_SPACES = {
     "aces - acescg": "acescg",
     "acescg": "acescg",
 }
-# Peso de cada fase en la barra de progreso.
-PHASES = {"Leyendo": (0, 20), "Depth": (20, 20), "Escribiendo": (40, 60)}
+# Weight of each phase in the progress bar.
+PHASES = {"Reading": (0, 20), "Depth": (20, 20), "Writing": (40, 60)}
 
 _known_spaces = None
 _running = set()
@@ -45,7 +45,7 @@ class ZGenError(Exception):
 
 
 def create():
-    """Crea el nodo ZGen conectado al Read seleccionado."""
+    """Creates the ZGen node connected to the selected Read."""
     selected = nuke.selectedNodes("Read")
     for n in nuke.selectedNodes():
         n.setSelected(False)
@@ -63,40 +63,40 @@ def create():
         return knob
 
     add(nuke.Tab_Knob("zgen", "ZGen"))
-    add(nuke.File_Knob("z_output", "salida"), "Patrón EXR. Vacío: carpeta 'zgen' junto al original")
+    add(nuke.File_Knob("z_output", "output"), "EXR pattern. Empty: 'zgen' folder next to the source")
     add(nuke.Int_Knob("z_first", "frames"))
-    add(nuke.Int_Knob("z_last", "a"), newline=False)
+    add(nuke.Int_Knob("z_last", "to"), newline=False)
     add(
-        nuke.Enumeration_Knob("z_mode", "modo", ["relative", "inverse", "metric"]),
-        "relative: 0-1, 1=cerca (ZDefocus: far=0)\ninverse: 1/metros (ZDefocus: far=0)\n"
-        "metric: metros (ZDefocus: depth)",
+        nuke.Enumeration_Knob("z_mode", "mode", ["relative", "inverse", "metric"]),
+        "relative: 0-1, 1=near (ZDefocus: far=0)\ninverse: 1/meters (ZDefocus: far=0)\n"
+        "metric: meters (ZDefocus: depth)",
     )
     add(
-        nuke.Boolean_Knob("z_rgb", "incluir canales originales"),
-        "Un solo EXR con el original y Z. Si no, solo Z, unido con un Copy",
+        nuke.Boolean_Knob("z_rgb", "include original channels"),
+        "A single EXR with the source and Z. Otherwise Z only, joined with a Copy",
     )
-    add(nuke.Text_Knob("z_d1", "cámara (metric e inverse)"))
-    add(nuke.Double_Knob("z_focal", "focal mm"), "0 = desconocida").setRange(0, 200)
-    add(nuke.Double_Knob("z_sensor", "ancho sensor mm")).setRange(5, 60)
+    add(nuke.Text_Knob("z_d1", "camera (metric and inverse)"))
+    add(nuke.Double_Knob("z_focal", "focal length mm"), "0 = unknown").setRange(0, 200)
+    add(nuke.Double_Knob("z_sensor", "sensor width mm")).setRange(5, 60)
     node["z_sensor"].setValue(36)
-    add(nuke.XY_Knob("z_point", "punto medido"), "Píxel cuya distancia a cámara conoces")
-    add(nuke.Double_Knob("z_distance", "distancia m"), "0 = sin medida").setRange(0, 50)
-    add(nuke.Int_Knob("z_ref_frame", "en el frame"))
+    add(nuke.XY_Knob("z_point", "measured point"), "Pixel whose distance to the camera you know")
+    add(nuke.Double_Knob("z_distance", "distance m"), "0 = not measured").setRange(0, 50)
+    add(nuke.Int_Knob("z_ref_frame", "at frame"))
     here = "nuke.thisNode()['z_ref_frame'].setValue(nuke.frame())"
-    add(nuke.PyScript_Knob("z_here", "frame actual", here), newline=False)
-    add(nuke.Text_Knob("z_d2", "avanzado"))
+    add(nuke.PyScript_Knob("z_here", "current frame", here), newline=False)
+    add(nuke.Text_Knob("z_d2", "advanced"))
     add(
         nuke.String_Knob("z_colorspace", "colorspace"),
-        "Vacío: el del Read, si lo elegiste a mano; si no, automático",
+        "Empty: the Read's, if you set it by hand; otherwise automatic",
     )
-    add(nuke.String_Knob("z_cuts", "cortes"), "auto, none o frames separados por comas")
+    add(nuke.String_Knob("z_cuts", "cuts"), "auto, none or comma-separated frames")
     node["z_cuts"].setValue("none")
-    add(nuke.Int_Knob("z_matte_offset", "offset del matte"), "Frame del matte menos frame del plano")
-    add(nuke.Boolean_Knob("z_overwrite", "reemplazar EXR existentes"))
+    add(nuke.Int_Knob("z_matte_offset", "matte offset"), "Matte frame minus plate frame")
+    add(nuke.Boolean_Knob("z_overwrite", "overwrite existing EXRs"))
     add(nuke.Text_Knob("z_d3", ""))
-    add(nuke.PyScript_Knob("z_go", "Generar Z", "import zgen_nuke\nzgen_nuke.generate(nuke.thisNode())"))
-    add(nuke.Text_Knob("z_help", "", "Conecta el Read del plano. Matte opcional: nómbralo abajo."))
-    add(nuke.String_Knob("z_matte", "Read del matte"), "Nombre del nodo Read, p. ej. Read2")
+    add(nuke.PyScript_Knob("z_go", "Generate Z", "import zgen_nuke\nzgen_nuke.generate(nuke.thisNode())"))
+    add(nuke.Text_Knob("z_help", "", "Connect the plate's Read. Optional matte: name it below."))
+    add(nuke.String_Knob("z_matte", "matte Read"), "Name of the Read node, e.g. Read2")
 
     if selected:
         read = selected[0]
@@ -125,21 +125,21 @@ def _source_read(node):
     while read is not None and read.Class() == "Dot":
         read = read.input(0)
     if read is None or read.Class() != "Read":
-        raise ZGenError("Conecta el nodo ZGen directamente a un Read: zgen procesa el archivo original")
+        raise ZGenError("Connect the ZGen node directly to a Read: zgen processes the source file")
     if str(read["frame"].value()).strip():
-        raise ZGenError(f"{read.name()} tiene un offset en 'frame'. Quítalo o usa un TimeOffset después")
+        raise ZGenError(f"{read.name()} has an offset in 'frame'. Remove it or use a TimeOffset afterwards")
     return read
 
 
 def _path(read):
     path = nuke.filename(read)
     if not path:
-        raise ZGenError(f"{read.name()} no tiene archivo")
+        raise ZGenError(f"{read.name()} has no file")
     return path
 
 
 def _read_colorspace(read):
-    """El colorspace del Read solo si se eligió a mano: el automático de Nuke no es fiable en log."""
+    """The Read's colorspace only if set by hand: Nuke's automatic choice is unreliable for log."""
     value = str(read["colorspace"].value())
     if read["raw"].value() or value.startswith("default"):
         return None
@@ -153,13 +153,13 @@ def default_output(path):
 
 
 def build_command(node):
-    """Argumentos de zgen y datos del resultado. Lanza ZGenError si falta algo."""
+    """zgen arguments and result info. Raises ZGenError if something is missing."""
     if not os.path.exists(ZGEN):
-        raise ZGenError(f"No encuentro {ZGEN}. Ejecuta 'uv sync' en {ROOT}")
+        raise ZGenError(f"{ZGEN} not found. Run 'uv sync' in {ROOT}")
     read = _source_read(node)
     path = _path(read)
     first, last = int(node["z_first"].value()), int(node["z_last"].value())
-    # Sin evaluate(): cambiaría #### por el frame actual. Solo se resuelven expresiones TCL.
+    # No evaluate(): it would replace #### with the current frame. Only TCL expressions are resolved.
     output = node["z_output"].value() or default_output(path)
     if "[" in output:
         output = nuke.tcl("subst", output)
@@ -176,7 +176,7 @@ def build_command(node):
             ref = (int(node["z_ref_frame"].value()), x, y, node["z_distance"].value())
             args += ["--ref-distance", "{},{:.2f},{:.2f},{}".format(*ref)]
         if node["z_focal"].value() <= 0 and node["z_distance"].value() <= 0:
-            raise ZGenError(f"El modo {mode} necesita la focal o una distancia medida")
+            raise ZGenError(f"{mode} mode needs the focal length or a measured distance")
     args += ["--cuts", node["z_cuts"].value() or "none"]
     if node["z_rgb"].value():
         args.append("--with-rgb")
@@ -186,7 +186,7 @@ def build_command(node):
     if matte:
         matte_read = nuke.toNode(matte)
         if matte_read is None or matte_read.Class() != "Read":
-            raise ZGenError(f"No hay un Read llamado '{matte}' para el matte")
+            raise ZGenError(f"There is no Read named '{matte}' for the matte")
         args += ["--matte", _path(matte_read)]
         args += ["--matte-offset", str(int(node["z_matte_offset"].value()))]
     colorspace = node["z_colorspace"].value().strip() or _read_colorspace(read)
@@ -203,7 +203,7 @@ def build_command(node):
 
 
 def _environment():
-    """Sin las librerías ni el Python de Nuke, que romperían los de zgen."""
+    """Without Nuke's libraries and Python, which would break zgen's."""
     env = dict(os.environ)
     for name in ("LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONHOME", "PYTHONPATH"):
         env.pop(name, None)
@@ -225,13 +225,13 @@ def _resolve_colorspace(name):
     if name in _known_spaces:
         return name
     raise ZGenError(
-        f"zgen no conoce el colorspace '{name}'. Escribe uno en 'colorspace' (o 'auto'). "
-        "Lista: zgen --list-colorspaces"
+        f"zgen does not know the colorspace '{name}'. Type one in 'colorspace' (or 'auto'). "
+        "List: zgen --list-colorspaces"
     )
 
 
 def _execute(args, info, progress=None):
-    """Corre zgen. progress(porcentaje, texto) devuelve False para cancelar."""
+    """Runs zgen. progress(percent, text) returns False to cancel."""
     cmd = [ZGEN, *args, "--colorspace", _resolve_colorspace(info["colorspace"])]
     proc = subprocess.Popen(
         cmd,
@@ -241,8 +241,8 @@ def _execute(args, info, progress=None):
         env=_environment(),
         start_new_session=True,
     )
-    # La cancelación se vigila aparte: zgen puede pasar segundos sin escribir nada.
-    done, cancelled, state = threading.Event(), threading.Event(), [0, "Cargando"]
+    # Cancellation is watched separately: zgen can go seconds without printing anything.
+    done, cancelled, state = threading.Event(), threading.Event(), [0, "Loading"]
 
     def watch():
         while not done.wait(0.2):
@@ -272,12 +272,12 @@ def _execute(args, info, progress=None):
         return False
     if code != 0:
         errors = [ln for ln in re.split(r"[\r\n]+", text) if ln.startswith("Error:")]
-        raise ZGenError(errors[-1] if errors else text[-1500:] or f"zgen terminó con código {code}")
+        raise ZGenError(errors[-1] if errors else text[-1500:] or f"zgen exited with code {code}")
     return True
 
 
 def _load_result(info):
-    """Read del resultado y, si solo tiene Z, un Copy que lo une al plano."""
+    """Read for the result and, if it only has Z, a Copy that joins it to the plate."""
     source = nuke.toNode(info["read"])
     node = nuke.toNode(info["node"])
     anchor = node or source
@@ -300,7 +300,7 @@ def _load_result(info):
     for name in ("last", "origlast"):
         result[name].setValue(info["last"])
     if info["rgb"] and source:
-        # Mismos valores que el original: se interpreta con su mismo colorspace.
+        # Same values as the source: interpreted with the same colorspace.
         result["raw"].setValue(source["raw"].value())
         value = str(source["colorspace"].value())
         match = re.match(r"default \((.+)\)$", value)
@@ -313,14 +313,14 @@ def _load_result(info):
 
 
 def generate(node, wait=False):
-    """Botón 'Generar Z'. Con wait=True bloquea y devuelve el Read (scripts y nuke -t)."""
+    """'Generate Z' button. With wait=True it blocks and returns the Read (scripts and nuke -t)."""
     try:
         args, info = build_command(node)
         if wait:
             _execute(args, info)
             return _load_result(info)
         if info["output"] in _running:
-            raise ZGenError("Ya se está generando esa salida")
+            raise ZGenError("That output is already being generated")
     except ZGenError as e:
         if wait or not nuke.GUI:
             raise
@@ -342,7 +342,7 @@ def _background(args, info):
     try:
         if _execute(args, info, progress):
             nuke.executeInMainThread(_load_result, args=(info,))
-    except Exception as e:  # el hilo no tiene a quién propagarlo
+    except Exception as e:  # the thread has nobody to propagate it to
         nuke.executeInMainThread(nuke.message, args=(f"ZGen: {e}",))
     finally:
         _running.discard(info["output"])

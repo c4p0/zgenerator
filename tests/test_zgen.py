@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Hector Capossiello
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Tests de E/S y lógica. No necesitan GPU ni pesos: la red se sustituye por una falsa."""
+"""I/O and logic tests. No GPU or weights needed: the network is replaced by a fake one."""
 
 import shutil
 import subprocess
@@ -42,7 +42,7 @@ def seq(tmp_path):
 
 
 class FakeNet(torch.nn.Module):
-    """Disparidad = canal rojo normalizado, con escala distinta en cada ventana."""
+    """Disparity = normalized red channel, with a different scale in each window."""
 
     calls = 0
 
@@ -73,7 +73,7 @@ def test_sequence_numbering_size_and_format(seq, tmp_path):
 
 
 def test_windows_are_aligned(seq, tmp_path):
-    """Pese al cambio de escala entre ventanas, el fondo queda estable en todo el plano."""
+    """Despite the scale change between windows, the background stays stable over the whole shot."""
     assert run(seq, tmp_path / "o/z.####.exr") == 0
     bg = [read(p)[0][80, 150, 0] for p in sorted((tmp_path / "o").glob("*.exr"))]
     assert np.ptp(bg) < 1e-3
@@ -104,7 +104,7 @@ def test_resume_and_no_silent_overwrite(seq, tmp_path, capsys):
     assert run(seq, out) == 0
     assert keep.stat().st_mtime_ns == stamp
     np.testing.assert_allclose(read(gone)[0], before, atol=1e-5)
-    assert run(seq, out, "--invert") == 1  # otros parámetros: no mezcla ni pisa
+    assert run(seq, out, "--invert") == 1  # other parameters: neither mixes nor overwrites
     assert "--overwrite" in capsys.readouterr().err
     assert run(seq, out, "--invert", "--overwrite") == 0
     np.testing.assert_allclose(read(gone)[0], 1 - before, atol=1e-5)
@@ -116,7 +116,7 @@ def test_interrupted_run_resumes_from_cache(seq, tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, "_render", lambda *a: (_ for _ in ()).throw(KeyboardInterrupt))
     assert run(seq, out) == 130
     monkeypatch.setattr(pipeline, "_render", real)
-    monkeypatch.setattr(models, "load_vda", lambda device: pytest.fail("no debe recalcular"))
+    monkeypatch.setattr(models, "load_vda", lambda device: pytest.fail("must not recompute"))
     assert run(seq, out) == 0
     assert len(list((tmp_path / "o").glob("*.exr"))) == 40
     assert not (tmp_path / "o/.zgen_cache").exists()
@@ -136,7 +136,7 @@ def test_truncated_file_is_an_error(tmp_path, capsys, ext):
 
 def test_refuses_to_overwrite_input(seq, capsys):
     assert run(seq, seq / "p.####.exr", "--overwrite") == 1
-    assert "entrada" in capsys.readouterr().err
+    assert "input" in capsys.readouterr().err
 
 
 def test_metric_needs_focal(seq, tmp_path, capsys):
@@ -213,14 +213,14 @@ def test_color():
 def test_camera_log(monkeypatch):
     monkeypatch.delenv("OCIO", raising=False)
     name = media._resolve_colorspace("S-Log3 S-Gamut3.Cine", ".mov", None)
-    # Gris medio de S-Log3: 420/1023 -> 0.18 lineal
+    # S-Log3 middle gray: 420/1023 -> 0.18 linear
     grey = media.to_display(np.full((2, 2, 3), 420 / 1023, np.float32), name)
     np.testing.assert_allclose(grey, 0.461, atol=0.005)
 
 
 @pytest.mark.parametrize("cs", ["S-Log3 S-Gamut3.Cine", "ARRI LogC4", "V-Log V-Gamut", "ACEScg"])
 def test_transform_matches_ocio(monkeypatch, cs):
-    """La LUT o matriz horneada frente a OCIO píxel a píxel, con peso en sombras."""
+    """The baked LUT or matrix against OCIO pixel by pixel, weighted towards shadows."""
     monkeypatch.delenv("OCIO", raising=False)
     x = np.random.default_rng(0).random((200, 200, 3)).astype(np.float32) ** 2
     t = media.DisplayTransform(cs)
@@ -267,7 +267,7 @@ def test_second_process_is_rejected(seq, tmp_path, capsys, monkeypatch):
     def nested(*a):
         monkeypatch.setattr(pipeline, "_process", real)
         assert run(seq, out) == 1
-        assert "Otro zgen" in capsys.readouterr().err
+        assert "Another zgen" in capsys.readouterr().err
         real(*a)
 
     monkeypatch.setattr(pipeline, "_process", nested)
@@ -275,7 +275,7 @@ def test_second_process_is_rejected(seq, tmp_path, capsys, monkeypatch):
     assert not (tmp_path / "o/.zgen_cache").exists()
 
 
-@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="sin ffmpeg")
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="no ffmpeg")
 @pytest.mark.parametrize("rate", ["25", "24000/1001"])
 def test_seek_is_frame_accurate(tmp_path, rate):
     v = tmp_path / "v.mov"
@@ -301,7 +301,7 @@ def test_data_window(tmp_path):
     assert img.shape == (H, W, 3) and img[0, 0, 0] == 0 and img[20, 20, 0] > 0.9
 
 
-@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="sin ffmpeg")
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="no ffmpeg")
 def test_video_range_and_preview(tmp_path):
     v = tmp_path / "v.mp4"
     cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s={W}x{H}:r=25:d=2"]
@@ -339,7 +339,7 @@ def test_viewer(seq, tmp_path):
 
 @pytest.fixture
 def metric(monkeypatch):
-    """DA3 falso: Z = 1/(0.1·x), proporcional a la focal como el real."""
+    """Fake DA3: Z = 1/(0.1·x), proportional to the focal length like the real one."""
     monkeypatch.setattr(models, "load_metric", lambda device: None)
 
     def infer(net, rgb, focal, device):
@@ -352,7 +352,7 @@ def metric(monkeypatch):
 @pytest.mark.parametrize("focal", [[], ["--focal-mm", "28"], ["--focal-mm", "80"]])
 def test_reference_distance(seq, tmp_path, metric, focal):
     out = tmp_path / "o/z.####.exr"
-    # Cuadro en filas 20-59 desde arriba; y=50 desde abajo cae dentro.
+    # Square in rows 20-59 from the top; y=50 from the bottom falls inside.
     args = ["--mode", "metric", "--no-refine", "--ref-distance", "1010,40,50,7.5"]
     assert run(seq, out, *args, *focal) == 0
     z = read(tmp_path / "o/z.1010.exr")[0][H - 1 - 50, 40, 0]
@@ -366,10 +366,10 @@ def test_reference_distance(seq, tmp_path, metric, focal):
 @pytest.mark.parametrize(
     "args, message",
     [
-        (["--mode", "metric", "--ref-distance", "5,1,1,2"], "no está en el rango"),
-        (["--mode", "metric", "--ref-distance", "1001,999,1,2"], "fuera de la imagen"),
-        (["--ref-distance", "1001,1,1,2"], "solo aplica"),
-        (["--mode", "metric", "--ref-distance", "1001,1,1,2", "--cuts", "1020"], "cada plano"),
+        (["--mode", "metric", "--ref-distance", "5,1,1,2"], "is not in the processed range"),
+        (["--mode", "metric", "--ref-distance", "1001,999,1,2"], "outside the image"),
+        (["--ref-distance", "1001,1,1,2"], "only applies"),
+        (["--mode", "metric", "--ref-distance", "1001,1,1,2", "--cuts", "1020"], "every shot"),
     ],
 )
 def test_reference_errors(seq, tmp_path, metric, capsys, args, message):
@@ -397,10 +397,10 @@ def write_mattes(folder, frames, channels=("R", "G", "B", "0")):
 def test_matte_channel_and_result(seq, tmp_path, capsys):
     write_mattes(tmp_path / "m", range(1001, 1041))
     assert run(seq, tmp_path / "o/z.####.exr", "--matte", str(tmp_path / "m")) == 0
-    assert "canal '0'" in capsys.readouterr().out
+    assert "channel '0'" in capsys.readouterr().out
     z = read(tmp_path / "o/z.1001.exr")[0][..., 0]
-    assert z[40, 11] == pytest.approx(z[40, 30], abs=0.02)  # borde interior = sujeto
-    assert z[40, 8] == pytest.approx(z[80, 150], abs=0.02)  # justo fuera = fondo
+    assert z[40, 11] == pytest.approx(z[40, 30], abs=0.02)  # inner edge = subject
+    assert z[40, 8] == pytest.approx(z[80, 150], abs=0.02)  # just outside = background
 
 
 def test_matte_missing_frames(seq, tmp_path, capsys):
@@ -410,13 +410,13 @@ def test_matte_missing_frames(seq, tmp_path, capsys):
 
 
 def test_matte_removes_contaminated_border():
-    """El modelo dibuja el sujeto 3 px más pequeño y con rampa; el matte lo corrige."""
+    """The model draws the subject 3 px smaller and with a ramp; the matte fixes it."""
     x = torch.arange(100.0)
     disp = ((x - 49) / 4).clamp(0, 1).expand(60, 100).clone()
     matte = (torch.arange(400) >= 200).float().expand(240, 400)
     up = refine.upscale_matted(disp, torch.zeros(3, 240, 400), matte, (240, 400))
     assert up[:, :199].max() < 0.1 and up[:, 201:].min() > 0.9
-    for flat in (0.0, 1.0):  # sin sujeto, o todo sujeto
+    for flat in (0.0, 1.0):  # no subject, or all subject
         out = refine.upscale_matted(
             disp, torch.zeros(3, 240, 400), torch.full((240, 400), flat), (240, 400)
         )
@@ -430,7 +430,7 @@ def test_matte_offset(seq, tmp_path):
 
 
 def write_rich(path, compression="piz", overscan=0):
-    """EXR con capas, alpha, tipos mezclados, metadatos y data window distinta."""
+    """EXR with layers, alpha, mixed types, metadata and a different data window."""
     names = ("R", "G", "B", "A", "diffuse.R", "mask")
     h, w = H + 2 * overscan, W + 2 * overscan
     if overscan == 0:
@@ -467,7 +467,7 @@ def test_with_rgb_preserves_original(tmp_path, compression, overscan):
     assert sb.channelformat(names.index("Z")) == oiio.FLOAT
     assert (sb.x, sb.y, sb.width, sb.full_width) == (sa.x, sa.y, sa.width, sa.full_width)
     assert sb.getattribute("camera/lens") == "35mm"
-    # El mismo píxel de imagen tiene el mismo Z en ambos archivos.
+    # The same image pixel has the same Z in both files.
     assert b[40 - sb.y, 70 - sb.x, names.index("Z")] == pytest.approx(z[40, 70], abs=1e-6)
 
 
@@ -491,10 +491,10 @@ def test_with_rgb_rejects_existing_z(tmp_path, capsys):
     assert out.open(str(d / "p.1.exr"), spec)
     assert out.write_image(np.ones((H, W, 4), np.float32)) and out.close()
     assert run(d, tmp_path / "o/z.#.exr", "--with-rgb") == 1
-    assert "ya tiene un canal Z" in capsys.readouterr().err
+    assert "already has a Z channel" in capsys.readouterr().err
 
 
-# --- Auditoría ---------------------------------------------------------------------------------
+# --- Audit -------------------------------------------------------------------------------------
 
 
 def test_never_writes_over_inputs(seq, tmp_path, capsys):
@@ -503,14 +503,14 @@ def test_never_writes_over_inputs(seq, tmp_path, capsys):
     subprocess.run([*cmd, "-pix_fmt", "yuv420p", str(v)], check=True)
     before = v.read_bytes()
     assert run(v, tmp_path / "o/z.####.exr", "--preview", str(v)) == 1
-    assert "sobrescribiría" in capsys.readouterr().err
+    assert "would overwrite" in capsys.readouterr().err
     assert v.read_bytes() == before
     assert run(seq, tmp_path / "o/z.####.exr", "--preview", str(seq / "p.1001.exr")) == 1
-    assert "debe ser un video" in capsys.readouterr().err
+    assert "must be a video" in capsys.readouterr().err
     write_mattes(tmp_path / "m", range(1001, 1041))
     matte = str(tmp_path / "m/m.####.exr")
     assert run(seq, matte, "--matte", matte, "--overwrite") == 1
-    assert "sobrescribiría" in capsys.readouterr().err
+    assert "would overwrite" in capsys.readouterr().err
 
 
 def test_interrupted_preview_is_redone(seq, tmp_path, monkeypatch):
@@ -570,7 +570,7 @@ def test_matte_with_other_aspect(seq, tmp_path, capsys):
     for f in range(1001, 1041):
         write(tmp_path / f"m/m.{f}.exr", np.pad(np.ones((40, 40, 1)), ((25, 25), (25, 25), (0, 0))))
     assert run(seq, tmp_path / "o/z.####.exr", "--matte", str(tmp_path / "m")) == 1
-    assert "proporción" in capsys.readouterr().err
+    assert "aspect ratio" in capsys.readouterr().err
 
 
 def test_home_in_paths_and_start_frame(seq, tmp_path, monkeypatch, capsys):
@@ -584,10 +584,10 @@ def test_home_in_paths_and_start_frame(seq, tmp_path, monkeypatch, capsys):
 
 def test_download_failure_is_readable(monkeypatch):
     def fail(*a, **k):
-        raise ValueError("sin red")
+        raise ValueError("no network")
 
     monkeypatch.setattr(models, "hf_hub_download", fail)
-    with pytest.raises(RuntimeError, match="internet"):
+    with pytest.raises(RuntimeError, match="Internet"):
         models._weights("a/b", "c", "d")
 
 
@@ -598,7 +598,7 @@ def test_ocio_config_invalidates_cache(seq, monkeypatch):
     assert clip.fingerprint() != first
 
 
-# --- Test intensivo ----------------------------------------------------------------------------
+# --- Stress test -------------------------------------------------------------------------------
 
 
 def test_full_disk_is_an_error_and_leaves_nothing(seq, tmp_path, monkeypatch, capsys):
@@ -617,20 +617,20 @@ def test_out_of_vram_message(seq, tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(models, "load_vda", load)
     assert run(seq, tmp_path / "o/z.####.exr") == 1
-    assert "La GPU se quedó sin memoria" in capsys.readouterr().err
+    assert "The GPU ran out of memory" in capsys.readouterr().err
 
 
 def test_matte_missing_and_empty(seq, tmp_path, capsys):
     assert run(seq, tmp_path / "o/z.####.exr", "--matte", str(tmp_path / "no.####.exr")) == 1
-    assert "No hay mattes" in capsys.readouterr().err
+    assert "No mattes match" in capsys.readouterr().err
     (tmp_path / "m").mkdir()
-    for f in range(1001, 1041):  # sujeto fuera de cuadro en todo el rango
+    for f in range(1001, 1041):  # subject out of frame over the whole range
         write(tmp_path / f"m/m.{f}.exr", np.zeros((H, W, 1)))
     assert run(seq, tmp_path / "o/z.####.exr", "--matte", str(tmp_path / "m")) == 0
 
 
 def test_video_ranges_and_subsets(tmp_path):
-    v = tmp_path / "v.mp4"  # B-frames y GOP largo: no se puede saltar
+    v = tmp_path / "v.mp4"  # B-frames and long GOP: cannot seek
     cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s={W}x{H}:r=25:d=2"]
     subprocess.run([*cmd, "-c:v", "libx264", "-bf", "3", "-pix_fmt", "yuv420p", str(v)], check=True)
     whole = np.stack(list(media.open_clip(str(v)).read()))
@@ -651,7 +651,7 @@ def test_resume_with_gaps(tmp_path):
     before = {p: read(p)[0] for p in (tmp_path / "o").glob("*.exr")}
     for f in (4, 5, 17):
         (tmp_path / f"o/z.{f:04d}.exr").unlink()
-    FakeNet.calls = 0  # la red falsa cambia de escala en cada llamada
+    FakeNet.calls = 0  # the fake network changes scale on every call
     assert run(v, out, "--with-rgb") == 0
     for p, px in before.items():
         np.testing.assert_array_equal(read(p)[0], px)
@@ -664,11 +664,11 @@ def test_bands_do_not_change_color(monkeypatch, cs):
     whole = media.DisplayTransform(cs)
     whole.BAND = {"cpu": 9999}
     diff = (media.DisplayTransform(cs)(img) - whole(img)).abs().max()
-    assert diff < 1e-6  # en CPU el redondeo SIMD depende del tamaño del bloque
+    assert diff < 1e-6  # on the CPU, SIMD rounding depends on the block size
 
 
 def test_damaged_video_warns(tmp_path, capsys):
-    good, bad = tmp_path / "v.ts", tmp_path / "roto.ts"
+    good, bad = tmp_path / "v.ts", tmp_path / "broken.ts"
     cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=2"]
     subprocess.run([*cmd, "-c:v", "libx264", "-pix_fmt", "yuv420p", str(good)], check=True)
     data = bytearray(good.read_bytes())
@@ -676,9 +676,9 @@ def test_damaged_video_warns(tmp_path, capsys):
         data[k] ^= 0xFF
     bad.write_bytes(data)
     assert run(good, tmp_path / "a/z.####.exr") == 0
-    assert "Aviso" not in capsys.readouterr().err
+    assert "Warning" not in capsys.readouterr().err
     run(bad, tmp_path / "b/z.####.exr")
-    assert capsys.readouterr().err.count("errores de decodificación") == 1
+    assert capsys.readouterr().err.count("decoding errors") == 1
 
 
 def test_bad_ocio_and_range_messages(seq, tmp_path, monkeypatch, capsys):
@@ -686,8 +686,8 @@ def test_bad_ocio_and_range_messages(seq, tmp_path, monkeypatch, capsys):
     cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s={W}x{H}:r=25:d=0.2"]
     subprocess.run([*cmd, "-pix_fmt", "yuv420p", str(v)], check=True)
     assert run(v, tmp_path / "o/z.####.exr", "--start-frame", "1001", "--frames", "1-5") == 1
-    assert "empieza en el frame 1001" in capsys.readouterr().err
-    monkeypatch.setenv("OCIO", "/no/existe.ocio")
+    assert "starts at frame 1001" in capsys.readouterr().err
+    monkeypatch.setenv("OCIO", "/no/such.ocio")
     assert run(seq, tmp_path / "o/z.####.exr", "--colorspace", "ARRI LogC4") == 1
     assert "$OCIO" in capsys.readouterr().err
-    assert run(seq, tmp_path / "o/z.####.exr") == 0  # lineal: no necesita OCIO
+    assert run(seq, tmp_path / "o/z.####.exr") == 0  # linear: does not need OCIO

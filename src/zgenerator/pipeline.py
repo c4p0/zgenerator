@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Hector Capossiello
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Orquesta: ingesta → disparidad por plano → escala métrica → refinado y escritura EXR."""
+"""Orchestrates: ingest → per-shot disparity → metric scale → refinement and EXR writing."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ LOSSY = ("dwa", "b44", "pxr24")
 
 @dataclass(frozen=True)
 class Reference:
-    """Distancia medida desde la cámara a un punto. y desde abajo, como en Nuke."""
+    """Measured distance from the camera to a point. y from the bottom, as in Nuke."""
 
     frame: int
     x: float
@@ -42,7 +42,7 @@ class Settings:
     output: Path
     mode: str = "relative"  # relative | inverse | metric
     invert: bool = False
-    focal_ratio: float | None = None  # focal en px / ancho de imagen en px
+    focal_ratio: float | None = None  # focal length in px / image width in px
     refs: tuple[Reference, ...] = ()
     max_distance: float = 1000.0
     matte: Matte | None = None
@@ -57,7 +57,7 @@ class Settings:
 
 
 class Cache:
-    """Resultados intermedios en disco. Permite reanudar y mantiene acotada la RAM."""
+    """Intermediate results on disk. Allows resuming and keeps RAM bounded."""
 
     def __init__(self, root: Path, key: str, n: int, h: int, w: int) -> None:
         self.dir = root / key
@@ -67,26 +67,26 @@ class Cache:
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as e:
             self.lock.close()
-            raise MediaError("Otro zgen ya está procesando este material en esa salida") from e
+            raise MediaError("Another zgen is already processing this footage to that output") from e
         self.state_file = self.dir / "state.json"
         self.state = json.loads(self.state_file.read_text()) if self.state_file.exists() else {}
         try:
             self.rgb = self._open("rgb.npy", np.uint8, (n, h, w, 3))
             self.disp = self._open("disp.npy", np.float32, (n, h, w))
         except OSError as e:
-            if not self.state:  # recién creada: no se deja ocupando el disco
+            if not self.state:  # just created: do not leave it taking up disk space
                 self.rgb = self.disp = None
                 self.remove()
             self.close()
             need = n * h * w * 7 / 1e9
-            raise MediaError(f"No se pudo crear la cache ({need:.1f} GB) en {root}: {e}") from e
+            raise MediaError(f"Could not create the cache ({need:.1f} GB) in {root}: {e}") from e
 
     def _open(self, name: str, dtype, shape):
         path = self.dir / name
         if path.exists() and self.state:
             return np.lib.format.open_memmap(path, mode="r+")
         array = np.lib.format.open_memmap(path, mode="w+", dtype=dtype, shape=shape)
-        # Reserva real: si no cabe falla aquí, y no con un SIGBUS a mitad del proceso.
+        # Real allocation: if it does not fit it fails here, not with a SIGBUS halfway through.
         with open(path, "r+b") as f:
             os.posix_fallocate(f.fileno(), 0, path.stat().st_size)
         return array
@@ -110,7 +110,7 @@ class Cache:
             try:
                 d.rmdir()
             except OSError:
-                pass  # contiene algo más: no es nuestro, se deja
+                pass  # contains something else: not ours, leave it
 
 
 def _hash(*parts) -> str:
@@ -160,22 +160,22 @@ def _save(path: Path, spec: oiio.ImageSpec, pixels: np.ndarray, attrs: dict) -> 
     if not ok:
         err = out.geterror() if out else oiio.geterror()
         tmp.unlink(missing_ok=True)
-        raise RuntimeError(f"No se pudo escribir {path}: {err}")
-    os.replace(tmp, path)  # atómico: nunca queda un EXR a medias con el nombre final
+        raise RuntimeError(f"Could not write {path}: {err}")
+    os.replace(tmp, path)  # atomic: never leaves a partial EXR under the final name
 
 
 def _write_combined(path: Path, z: np.ndarray, attrs: dict, source: Path) -> None:
-    """Copia el EXR original con todos sus canales y metadatos, y le añade Z."""
+    """Copies the source EXR with all its channels and metadata, and adds Z."""
     inp = oiio.ImageInput.open(str(source))
     if inp is None:
-        raise MediaError(f"No se pudo leer {source}: {oiio.geterror()}")
+        raise MediaError(f"Could not read {source}: {oiio.geterror()}")
     spec = inp.spec()
     pixels = inp.read_image(0, 0, 0, spec.nchannels, oiio.FLOAT)
     inp.close()
     if pixels is None:
-        raise MediaError(f"No se pudo leer {source}: {inp.geterror()}")
-    # Z se calcula en la display window; el EXR guarda la data window, que puede ser menor o
-    # tener overscan. Fuera de la imagen se repite el borde.
+        raise MediaError(f"Could not read {source}: {inp.geterror()}")
+    # Z is computed in the display window; the EXR stores the data window, which may be smaller
+    # or have overscan. Outside the image the edge is repeated.
     ys = np.clip(np.arange(spec.height) + spec.y - spec.full_y, 0, z.shape[0] - 1)
     xs = np.clip(np.arange(spec.width) + spec.x - spec.full_x, 0, z.shape[1] - 1)
     pixels = np.concatenate([pixels, z[np.ix_(ys, xs)][..., None]], axis=2)
@@ -188,7 +188,7 @@ def _write_combined(path: Path, z: np.ndarray, attrs: dict, source: Path) -> Non
     out.z_channel = spec.nchannels
     out.tile_width = out.tile_height = out.tile_depth = 0
     if str(spec.getattribute("compression") or "").startswith(LOSSY):
-        out.attribute("compression", "zip")  # recomprimir con pérdida degradaría el original
+        out.attribute("compression", "zip")  # lossy recompression would degrade the source
     _save(path, out, pixels, attrs)
 
 
@@ -196,21 +196,21 @@ def _check_combinable(files: list[Path]) -> None:
     for path in {files[0], files[-1]}:
         inp = oiio.ImageInput.open(str(path))
         if inp is None:
-            raise MediaError(f"No se pudo leer {path}: {oiio.geterror()}")
+            raise MediaError(f"Could not read {path}: {oiio.geterror()}")
         spec = inp.spec()
         formats = [str(f) for f in spec.channelformats] or [str(spec.format)]
         problem = None
         if spec.deep:
-            problem = "es deep"
+            problem = "is deep"
         elif inp.seek_subimage(1, 0):
-            problem = "es multipart"
+            problem = "is multipart"
         elif "Z" in spec.channelnames:
-            problem = "ya tiene un canal Z"
+            problem = "already has a Z channel"
         elif any(f not in ("half", "float") for f in formats):
-            problem = "tiene canales enteros"
+            problem = "has integer channels"
         inp.close()
         if problem:
-            raise MediaError(f"--with-rgb: {path.name} {problem}. Genera el Z por separado")
+            raise MediaError(f"--with-rgb: {path.name} {problem}. Generate the Z separately")
 
 
 def _parse_cuts(value: str, clip: Clip, rgb) -> list[int]:
@@ -222,48 +222,48 @@ def _parse_cuts(value: str, clip: Clip, rgb) -> list[int]:
     try:
         cuts = sorted({index[int(v)] for v in value.split(",")})
     except (ValueError, KeyError) as e:
-        raise MediaError(f"--cuts espera frames del clip separados por comas: {e}") from e
+        raise MediaError(f"--cuts expects comma-separated frames of the clip: {e}") from e
     return [c for c in cuts if c > 0]
 
 
 def run(clip: Clip, cfg: Settings, log=print) -> None:
     if cfg.output.suffix.lower() != ".exr" or split_pattern(cfg.output.name) is None:
-        raise MediaError("La salida debe ser un patrón EXR, p. ej. out/plano.####.exr")
+        raise MediaError("The output must be an EXR pattern, e.g. out/shot.####.exr")
     if cfg.mode != "relative" and not cfg.focal_ratio and not cfg.refs:
         raise MediaError(
-            f"--mode {cfg.mode} necesita la focal (--focal-mm con --sensor-mm, --hfov o "
-            "--focal-px) o una distancia medida (--ref-distance)"
+            f"--mode {cfg.mode} needs the focal length (--focal-mm with --sensor-mm, --hfov or "
+            "--focal-px) or a measured distance (--ref-distance)"
         )
     if cfg.mode == "relative" and cfg.refs:
-        raise MediaError("--ref-distance solo aplica a --mode metric o inverse")
+        raise MediaError("--ref-distance only applies to --mode metric or inverse")
     from_exr = cfg.with_rgb and not clip.is_video and clip.files[0].suffix.lower() == ".exr"
     if from_exr:
         _check_combinable(clip.files)
     elif cfg.with_rgb:
-        log("RGB se guarda con los valores del original, sin convertir: asigna su colorspace al leer")
+        log("RGB is stored with the source values, unconverted: assign its colorspace when reading")
     if cfg.matte and not cfg.refine:
-        raise MediaError("--matte no es compatible con --no-refine")
+        raise MediaError("--matte is not compatible with --no-refine")
     for ref in cfg.refs:
         if ref.frame not in clip.frames:
-            raise MediaError(f"--ref-distance: el frame {ref.frame} no está en el rango procesado")
+            raise MediaError(f"--ref-distance: frame {ref.frame} is not in the processed range")
         if not (0 <= ref.x < clip.width and 0 <= ref.y < clip.height):
-            raise MediaError(f"--ref-distance: ({ref.x:g}, {ref.y:g}) está fuera de la imagen")
+            raise MediaError(f"--ref-distance: ({ref.x:g}, {ref.y:g}) is outside the image")
     if cfg.mode != "relative" and cfg.invert:
-        raise MediaError("--invert solo aplica a --mode relative")
+        raise MediaError("--invert only applies to --mode relative")
     if cfg.device == "cuda" and not torch.cuda.is_available():
-        raise MediaError("No hay GPU CUDA disponible. Usa --device cpu (mucho más lento)")
+        raise MediaError("No CUDA GPU available. Use --device cpu (much slower)")
 
     outputs = [frame_path(cfg.output, f) for f in clip.frames]
     inputs = {p.resolve() for p in clip.files or [clip.path]}
     if cfg.matte:
         inputs |= {p.resolve() for p in cfg.matte.files}
     if inputs & {p.resolve() for p in outputs}:
-        raise MediaError("La salida sobrescribiría el material de entrada")
+        raise MediaError("The output would overwrite the input footage")
     if cfg.preview:
         if cfg.preview.suffix.lower() not in VIDEO_EXT:
-            raise MediaError("--preview debe ser un video, p. ej. out/plano.mp4")
+            raise MediaError("--preview must be a video, e.g. out/shot.mp4")
         if cfg.preview.resolve() in inputs:
-            raise MediaError("--preview sobrescribiría el material de entrada")
+            raise MediaError("--preview would overwrite the input footage")
 
     w, h = models.model_size(clip.width, clip.height, cfg.short_side)
     source_key = _hash(clip.fingerprint(), w, h, models.VDA_REV, __version__)
@@ -277,13 +277,13 @@ def run(clip: Clip, cfg: Settings, log=print) -> None:
         if p.exists() and not cfg.overwrite:
             if _read_key(p) == out_key:
                 continue
-            raise MediaError(f"{p} ya existe y es de otro proceso. Usa --overwrite o cambia -o")
+            raise MediaError(f"{p} already exists and belongs to another run. Use --overwrite or change -o")
         todo.append(i)
     if not todo and (cfg.preview is None or cfg.preview.exists()):
-        log("Nada que hacer: todos los frames ya están escritos.")
+        log("Nothing to do: all frames are already written.")
         return
     if len(todo) < len(clip):
-        log(f"Reanudando: quedan {len(todo)} de {len(clip)} frames.")
+        log(f"Resuming: {len(todo)} of {len(clip)} frames left.")
 
     cfg.output.parent.mkdir(parents=True, exist_ok=True)
     cache = Cache(cfg.output.parent / ".zgen_cache", source_key, len(clip), h, w)
@@ -300,7 +300,7 @@ def _process(clip: Clip, cfg: Settings, cache: Cache, outputs, todo, out_key: st
     n, h, w = cache.disp.shape
     if not cache.state.get("ingested"):
         to_display = clip.transform(cfg.device)
-        for i, img in enumerate(tqdm(clip.read((w, h)), total=n, desc="Leyendo", unit="f")):
+        for i, img in enumerate(tqdm(clip.read((w, h)), total=n, desc="Reading", unit="f")):
             small = _resize(to_display(img), h, w)
             small = (small.clamp(0, 1) * 255 + 0.5).byte().permute(1, 2, 0)
             cache.rgb[i] = small.cpu().numpy()
@@ -309,7 +309,7 @@ def _process(clip: Clip, cfg: Settings, cache: Cache, outputs, todo, out_key: st
     ranges = shots.to_shots(_parse_cuts(cfg.cuts, clip, cache.rgb), len(clip))
     if len(ranges) > 1:
         starts = ", ".join(str(clip.frames[a]) for a, _ in ranges[1:])
-        log(f"{len(ranges)} planos; cortes en: {starts}. La escala es independiente por plano.")
+        log(f"{len(ranges)} shots; cuts at: {starts}. Scale is independent per shot.")
 
     _infer(cache, ranges, cfg)
     maps = _output_maps(clip, cache, ranges, cfg, w, log)
@@ -322,7 +322,7 @@ def _process(clip: Clip, cfg: Settings, cache: Cache, outputs, todo, out_key: st
 def _resize(x: torch.Tensor, h: int, w: int) -> torch.Tensor:
     if x.shape[1:] == (h, w):
         return x
-    # Bilineal con antialias: equivale a un filtro de área al reducir, y sirve para ampliar.
+    # Bilinear with antialias: equivalent to an area filter when reducing, and works for enlarging.
     return F.interpolate(x[None], size=(h, w), mode="bilinear", antialias=True)[0]
 
 
@@ -331,7 +331,7 @@ def _infer(cache: Cache, ranges, cfg: Settings) -> None:
     pending = [r for r in ranges if r not in done]
     if not pending:
         return
-    # Los rangos que se solapan con otros anteriores (otro --cuts) dejan de ser válidos.
+    # Ranges that overlap earlier ones (different --cuts) are no longer valid.
     done = {d for d in done if d in ranges}
     cache.save(shots=sorted(done))
     net = models.load_vda(cfg.device)
@@ -349,7 +349,7 @@ def _infer(cache: Cache, ranges, cfg: Settings) -> None:
 
 
 def _output_maps(clip: Clip, cache: Cache, ranges, cfg: Settings, w: int, log) -> list[dict]:
-    """Por plano: cómo pasar de disparidad a valor de salida. Nunca por frame."""
+    """Per shot: how to map disparity to the output value. Never per frame."""
     if cfg.mode == "relative":
         maps = []
         for a, b in ranges:
@@ -360,13 +360,13 @@ def _output_maps(clip: Clip, cache: Cache, ranges, cfg: Settings, w: int, log) -
     refs = [[r for r in cfg.refs if r.frame in clip.frames[a:b]] for a, b in ranges]
     if cfg.refs and not cfg.focal_ratio and not all(refs):
         raise MediaError(
-            f"Sin focal, cada plano necesita su --ref-distance y hay {len(ranges)} planos"
+            f"Without focal length every shot needs its own --ref-distance, and there are {len(ranges)} shots"
         )
-    # La focal solo multiplica la escala: con una distancia medida, su valor da igual.
+    # The focal length only multiplies the scale: with a measured distance its value is irrelevant.
     focal = cfg.focal_ratio or 1.0
     net = models.load_metric(cfg.device)
     maps = []
-    for a, b in tqdm(ranges, desc="Escala métrica", unit="plano"):
+    for a, b in tqdm(ranges, desc="Metric scale", unit="shot"):
         idx = np.unique(np.linspace(a, b - 1, min(16, b - a)).round().astype(int))
         disp, zs, skies = [], [], []
         for i in idx:
@@ -377,14 +377,14 @@ def _output_maps(clip: Clip, cache: Cache, ranges, cfg: Settings, w: int, log) -
         try:
             scale, shift, err = models.fit_metric(disp, zs, skies)
         except RuntimeError as e:
-            raise MediaError(f"Plano en índice {a}: {e}") from e
-        log(f"Plano {len(maps) + 1}: desacuerdo mediano entre modelos {err:.1%}")
+            raise MediaError(f"Shot at index {a}: {e}") from e
+        log(f"Shot {len(maps) + 1}: median disagreement between models {err:.1%}")
         shot_refs = refs[len(maps)]
         if shot_refs:
             k = _reference_factor(clip, cache, cfg, shot_refs, scale, shift, len(maps) + 1, log)
             scale, shift = scale / k, shift / k
         elif cfg.refs:
-            log(f"Plano {len(maps) + 1}: sin distancia de referencia, escala sin corregir")
+            log(f"Shot {len(maps) + 1}: no reference distance, scale not corrected")
         maps.append({"scale": scale, "shift": shift})
     del net
     if cfg.device == "cuda":
@@ -393,7 +393,7 @@ def _output_maps(clip: Clip, cache: Cache, ranges, cfg: Settings, w: int, log) -
 
 
 def _reference_factor(clip, cache, cfg, refs, scale, shift, shot, log) -> float:
-    """Factor que lleva el Z estimado a las distancias medidas (media geométrica)."""
+    """Factor that maps the estimated Z to the measured distances (geometric mean)."""
     _, h, w = cache.disp.shape
     factors = []
     for r in refs:
@@ -402,20 +402,20 @@ def _reference_factor(clip, cache, cfg, refs, scale, shift, shot, log) -> float:
         patch = cache.disp[clip.frames.index(r.frame)][max(0, y - 2) : y + 3, max(0, x - 2) : x + 3]
         inv = float(np.median(patch)) * scale + shift
         if inv <= 1e-6:
-            raise MediaError(f"--ref-distance: el punto ({r.x:g}, {r.y:g}) cae en cielo o infinito")
+            raise MediaError(f"--ref-distance: point ({r.x:g}, {r.y:g}) falls on sky or infinity")
         z = r.meters
         if cfg.focal_ratio:
-            # La cinta mide en línea recta; Z es la distancia a lo largo del eje de cámara.
+            # A tape measures in a straight line; Z is the distance along the camera axis.
             dx = (r.x + 0.5) / clip.width - 0.5
             dy = ((r.y + 0.5) - clip.height / 2) / clip.width
             z /= float(np.sqrt(1 + (dx * dx + dy * dy) / cfg.focal_ratio**2))
         factors.append(z * inv)
     k = float(np.exp(np.mean(np.log(factors))))
     if cfg.focal_ratio:
-        log(f"Plano {shot}: escala corregida x{k:.3f} con {len(refs)} distancia(s) medida(s)")
+        log(f"Shot {shot}: scale corrected x{k:.3f} with {len(refs)} measured distance(s)")
     if len(refs) > 1:
         worst = max(abs(k / f - 1) for f in factors)
-        log(f"Plano {shot}: las distancias medidas concuerdan con un error máximo de {worst:.1%}")
+        log(f"Shot {shot}: the measured distances agree with a maximum error of {worst:.1%}")
     return k
 
 
@@ -428,9 +428,9 @@ def _apply(disp: torch.Tensor, m: dict, cfg: Settings) -> torch.Tensor:
 
 
 _CONVENTION = {
-    "relative": "disparidad 0-1 por plano, 1=cerca",
-    "inverse": "1/Z en 1/metros, mayor=cerca",
-    "metric": "Z en metros",
+    "relative": "disparity 0-1 per shot, 1=near",
+    "inverse": "1/Z in 1/meters, higher=nearer",
+    "metric": "Z in meters",
 }
 
 
@@ -439,13 +439,13 @@ def _render(clip: Clip, cache, ranges, maps, outputs, todo, key, cfg: Settings) 
         return
     shot_of = [s for s, (a, b) in enumerate(ranges) for _ in range(a, b)]
     from_exr = cfg.with_rgb and not clip.is_video and clip.files[0].suffix.lower() == ".exr"
-    # Sin refinado ni RGB no hace falta volver a leer el material.
+    # Without refinement or RGB there is no need to read the footage again.
     need = cfg.refine or (cfg.with_rgb and not from_exr)
     to_display = clip.transform(cfg.device) if cfg.refine else None
     gains = [refine.guide_gain(cache.rgb[a:b]) for a, b in ranges] if cfg.refine else []
 
     def load():
-        """(índice, original, guía) de cada frame pendiente."""
+        """(index, source, guide) for each pending frame."""
         if not need:
             yield from ((i, None, None) for i in todo)
             return
@@ -460,11 +460,11 @@ def _render(clip: Clip, cache, ranges, maps, outputs, todo, key, cfg: Settings) 
         finally:
             source.close()
 
-    # La subida a GPU y el color van en otro hilo: se solapan con el refinado.
+    # GPU upload and color run in another thread: they overlap with the refinement.
     frames = prefetch(load(), ahead=2)
     mattes = prefetch(cfg.matte.read(todo)) if cfg.matte else None
     writes = []
-    with ThreadPoolExecutor(8) as pool, tqdm(total=len(todo), desc="Escribiendo", unit="f") as bar:
+    with ThreadPoolExecutor(8) as pool, tqdm(total=len(todo), desc="Writing", unit="f") as bar:
         for i, img, guide in frames:
             disp = torch.from_numpy(np.array(cache.disp[i])).to(cfg.device)
             size = (clip.height, clip.width)
@@ -478,13 +478,13 @@ def _render(clip: Clip, cache, ranges, maps, outputs, todo, key, cfg: Settings) 
             m = maps[shot_of[i]]
             z = _apply(full, m, cfg)
             if not torch.isfinite(z).all():
-                raise RuntimeError(f"Valores no finitos en el frame {clip.frames[i]}")
+                raise RuntimeError(f"Non-finite values in frame {clip.frames[i]}")
             z = z.cpu().numpy()
             attrs = {
                 KEY_ATTR: key,
                 "zgen:version": __version__,
                 "zgen:mode": cfg.mode,
-                "zgen:convention": "disparidad 0-1 por plano, 0=cerca"
+                "zgen:convention": "disparity 0-1 per shot, 0=near"
                 if cfg.invert
                 else _CONVENTION[cfg.mode],
                 "zgen:model": models.VDA_REPO
@@ -506,12 +506,12 @@ def _render(clip: Clip, cache, ranges, maps, outputs, todo, key, cfg: Settings) 
 
 
 def _preview(clip: Clip, cache: Cache, ranges, path: Path) -> None:
-    """MP4 con RGB a la izquierda y Z (claro = cerca) a la derecha."""
+    """MP4 with RGB on the left and Z (bright = near) on the right."""
     n, h, w = cache.disp.shape
     path.parent.mkdir(parents=True, exist_ok=True)
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24"]
     cmd += ["-s", f"{2 * w}x{h}", "-r", clip.fps, "-i", "-", "-c:v", "libx264", "-crf", "16"]
-    # Se escribe aparte: si se interrumpe, no queda un video a medias con el nombre final.
+    # Written separately: if interrupted, no partial video is left under the final name.
     tmp = path.with_name(f".{path.stem}.tmp{path.suffix}")
     cmd += ["-pix_fmt", "yuv420p", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", str(tmp.absolute())]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, start_new_session=True)
@@ -533,7 +533,7 @@ def _preview(clip: Clip, cache: Cache, ranges, path: Path) -> None:
         raise
     if proc.wait() != 0:
         tmp.unlink(missing_ok=True)
-        raise RuntimeError(f"ffmpeg no pudo escribir {path}")
+        raise RuntimeError(f"ffmpeg could not write {path}")
     os.replace(tmp, path)
 
 

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Hector Capossiello
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Compara contra el Z real de make_gt.py. Uso: evaluate.py CARPETA_GT [--sweep] [--exposure N] [--matte CARPETA_ID]"""
+"""Compares against the true Z from make_gt.py. Usage: evaluate.py GT_FOLDER [--sweep] [--exposure N] [--matte ID_FOLDER]"""
 import sys, numpy as np, torch
 import OpenImageIO as oiio
 from pathlib import Path
@@ -25,7 +25,7 @@ net = M.load_vda(); disp = torch.zeros(len(G), H, W).cuda()
 for i, d in M.infer_disparity(net, lambda i: small[i], len(small)): disp[i] = torch.from_numpy(d).cuda()
 ok = valid.clone()
 
-# banda de 4 px alrededor de discontinuidades reales (salto > 10 % en Z)
+# 4 px band around true discontinuities (jump > 10% in Z)
 def edges(z):
     p = torch.nn.functional.max_pool2d
     hi, lo = p(z[:, None], 3, 1, 1)[:, 0], -p(-z[:, None], 3, 1, 1)[:, 0]
@@ -37,7 +37,7 @@ def score(name, full):
     pred = (a * full + b).clamp_min(1e-3)
     rel = (1 / pred - Z).abs() / Z
     rat = torch.maximum(1 / pred / Z, pred * Z)
-    # flicker: cambio temporal del error, solo donde el Z real casi no cambia
+    # flicker: temporal change of the error, only where the true Z barely changes
     still = ((Z[1:] / Z[:-1]).log().abs() < 0.03) & ok[1:] & ok[:-1] & ~E[1:] & ~E[:-1]
     r = torch.log(pred * Z)
     fl = (r[1:] - r[:-1]).abs()[still].mean()
@@ -53,14 +53,14 @@ if "--matte" in sys.argv:
     ids = sorted(Path(sys.argv[sys.argv.index("--matte") + 1]).glob("*.exr")); M_ = []
     for p in ids:
         b = oiio.ImageBuf(str(p)); M_.append(torch.from_numpy(b.get_pixels(oiio.FLOAT)[..., list(b.spec().channelnames).index("ViewLayer.IndexOB.X")]).cuda())
-    print("matte cubre", round(float(torch.stack(M_).mean()), 3))
-    # borde del matte: donde actúa
+    print("matte covers", round(float(torch.stack(M_).mean()), 3))
+    # matte edge: where it acts
     mm = torch.stack(M_); pool = lambda x: torch.nn.functional.max_pool2d(x[:, None], 9, 1, 4)[:, 0]
     band = (pool(mm) - (1 - pool(1 - mm)) > 0) & E
-    E = band; score("sin matte (borde del matte)", up())
+    E = band; score("without matte (matte edge)", up())
     for m in (1, 2, 4, 6):
-      for x in (0.1, 0.15, 0.3): score(f"con matte, margen {m} mezcla {x}", torch.stack([refine.upscale_matted(d, g, k, size, margin=m, mixed=x) for d, g, k in zip(disp, G, M_)]))
-score(f"JBU con ganancia {gain:.2f}", up())
+      for x in (0.1, 0.15, 0.3): score(f"with matte, margin {m} mezcla {x}", torch.stack([refine.upscale_matted(d, g, k, size, margin=m, mixed=x) for d, g, k in zip(disp, G, M_)]))
+score(f"JBU with gain {gain:.2f}", up())
 if "--sweep" in sys.argv:
     for r in (1, 2):
         for sc in (0.03, 0.06, 0.12):
@@ -70,5 +70,5 @@ m = M.load_metric(); f = 28 / 36 * W
 idx = np.linspace(0, len(G) - 1, 16).round().astype(int); zz, sk = zip(*[M.infer_metric(m, small[i], f) for i in idx])
 s, o, err = M.fit_metric([disp[i] for i in idx], list(zz), list(sk))
 full = up(); pred = 1 / (full * s + o).clamp_min(1e-3); rel = (pred - Z).abs() / Z
-print(f"METRICO sin alinear: AbsRel {rel[ok].mean():.4f}, sesgo mediano Z/Zreal {(pred / Z)[ok].median():.3f}, desacuerdo {err:.3f}, escala {s:.4f} offset {o:.4f}")
-print("DA3 solo, por frame: sesgo", [round(float((torch.nn.functional.interpolate(z[None, None], size=size, mode='bilinear')[0, 0] / Z[i])[ok[i]].median()), 3) for i, z in list(zip(idx, zz))[::3]])
+print(f"METRIC unaligned: AbsRel {rel[ok].mean():.4f}, median bias Z/Ztrue {(pred / Z)[ok].median():.3f}, desacuerdo {err:.3f}, escala {s:.4f} offset {o:.4f}")
+print("DA3 alone, per frame: bias", [round(float((torch.nn.functional.interpolate(z[None, None], size=size, mode='bilinear')[0, 0] / Z[i])[ok[i]].median()), 3) for i, z in list(zip(idx, zz))[::3]])

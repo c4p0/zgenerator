@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Hector Capossiello
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Visor local: zgen-view plano.mov out/plano.####.exr"""
+"""Local viewer: zgen-view shot.mov out/shot.####.exr"""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from tqdm import tqdm
 
 from .media import MediaError, open_clip
 
-PAGE = """<!doctype html><html lang="es"><meta charset="utf-8"><title>zgen</title><style>
+PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><title>zgen</title><style>
 body{margin:0;background:#1b1b1b;color:#ccc;font:14px system-ui;height:100vh;display:flex;flex-direction:column}
 #v{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;touch-action:none}
 canvas{max-width:100%;max-height:100%;cursor:ew-resize}
@@ -39,7 +39,7 @@ async function show(i){want=i;$('f').value=i;$('o').value='Frame '+F[i];const r=
 const stop=()=>{clearTimeout(timer);timer=null;$('p').textContent='Play'};
 async function tick(){const t=performance.now();await show((want+1)%F.length);
  if(timer)timer=setTimeout(tick,Math.max(0,1000/fps-(performance.now()-t)))}
-const toggle=()=>{if(timer)stop();else{$('p').textContent='Pausa';timer=setTimeout(tick,0)}};
+const toggle=()=>{if(timer)stop();else{$('p').textContent='Pause';timer=setTimeout(tick,0)}};
 $('p').onclick=toggle;$('f').oninput=e=>{stop();show(+e.target.value)};$('w').oninput=draw;
 const wipe=e=>{if(e.buttons){const r=k.getBoundingClientRect();
  $('w').value=(e.clientX-r.left)/r.width;draw()}};k.onpointerdown=wipe;k.onpointermove=wipe;
@@ -59,11 +59,11 @@ def _read_z(path) -> tuple[np.ndarray, str]:
     buf = oiio.ImageBuf(str(path))
     names = list(buf.spec().channelnames)
     if buf.has_error or "Z" not in names:
-        raise MediaError(f"{path} no tiene canal Z")
+        raise MediaError(f"{path} has no Z channel")
     c = names.index("Z")
     if not buf.read(0, 0, c, c + 1, True, oiio.FLOAT):
-        raise MediaError(f"No se pudo leer {path}: {buf.geterror() or 'archivo dañado'}")
-    if buf.roi != buf.roi_full:  # EXR con overscan: se compara contra la display window
+        raise MediaError(f"Could not read {path}: {buf.geterror() or 'damaged file'}")
+    if buf.roi != buf.roi_full:  # EXR with overscan: compared against the display window
         buf = oiio.ImageBufAlgo.crop(buf, buf.roi_full)
     z = buf.get_pixels(oiio.FLOAT)[..., 0]
     mode = buf.spec().getattribute("zgen:mode") or "relative"
@@ -71,13 +71,13 @@ def _read_z(path) -> tuple[np.ndarray, str]:
 
 
 def load_frames(source: str, z_pattern: str, start_frame: int = 1, colorspace: str = "auto"):
-    """JPEG de RGB y PNG de Z (rango común a todo el clip) por frame."""
+    """RGB JPEG and Z PNG (range common to the whole clip) per frame."""
     zclip = open_clip(z_pattern, allow_missing=True)
     clip = open_clip(source, colorspace, start_frame=start_frame, allow_missing=True)
     zfile = dict(zip(zclip.frames, zclip.files))
     common = [f for f in clip.frames if f in zfile]
     if not common:
-        raise MediaError("RGB y Z no comparten números de frame. Revisa --start-frame")
+        raise MediaError("RGB and Z share no frame numbers. Check --start-frame")
     with ThreadPoolExecutor(8) as pool:
         zs = list(tqdm(pool.map(lambda f: _read_z(zfile[f])[0], common), total=len(common), desc="Z"))
         lo, hi = min(float(z.min()) for z in zs), max(float(z.max()) for z in zs)
@@ -121,14 +121,14 @@ def make_server(frames, rgb, zpng, fps, port: int = 0) -> ThreadingHTTPServer:
         def log_message(self, *_):
             pass
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)  # solo accesible desde este equipo
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)  # only reachable from this machine
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="zgen-view", description="Compara RGB y Z con un wipe.")
-    p.add_argument("source", help="el mismo video o secuencia que se procesó")
-    p.add_argument("z", help="patrón EXR de zgen, p. ej. out/plano.####.exr")
-    p.add_argument("--start-frame", type=int, default=1, help="el mismo que se usó en zgen")
+    p = argparse.ArgumentParser(prog="zgen-view", description="Compares RGB and Z with a wipe.")
+    p.add_argument("source", help="the same video or sequence that was processed")
+    p.add_argument("z", help="zgen EXR pattern, e.g. out/shot.####.exr")
+    p.add_argument("--start-frame", type=int, default=1, help="the same one used in zgen")
     p.add_argument("--colorspace", default="auto")
     p.add_argument("--port", type=int, default=0)
     p.add_argument("--no-browser", action="store_true")
@@ -139,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: {e}", file=sys.stderr)
         return 1
     url = f"http://127.0.0.1:{server.server_port}/"
-    print(f"Visor en {url} (Ctrl+C para cerrar)", flush=True)
+    print(f"Viewer at {url} (Ctrl+C to close)", flush=True)
     if not a.no_browser:
         webbrowser.open(url)
     try:

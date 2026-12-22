@@ -133,7 +133,7 @@ def test_z_and_errors(window, plate):
     assert "4.00 m" in w.position.text()
     w.open_source(str(plate / "no.mov"))
     wait(lambda: w.findChildren(QMessageBox))
-    assert "No existe" in messages(w)[0]
+    assert "Does not exist" in messages(w)[0]
     assert not w.generate.isEnabled()
 
 
@@ -142,9 +142,9 @@ def test_result_uses_the_range_that_was_run(window, plate):
     load(w, plate)
     for f in w.clip.frames:
         _write_exr(plate / f"z.{f}.exr", np.full((36, 64), 0.5, np.float32), {"zgen:mode": "relative"})
-    w.span = (1005, 1006)  # se cambió el rango mientras corría 1001-1003
+    w.span = (1005, 1006)  # the range changed while 1001-1003 was running
     w.load_z(str(plate / "z.####.exr"), [1001, 1002, 1003])
     wait(lambda: len(w.z) == 3)
     w.old_clip = w.clip
     w._opened(dataclasses.replace(w.clip, frames=[f + 100 for f in w.clip.frames]))
-    assert not w.z and w.span is None  # otra numeración: el Z anterior ya no corresponde
+    assert not w.z and w.span is None  # different numbering: the previous Z no longer applies

@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Hector Capossiello
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Interfaz de escritorio: zgen-gui [plano]. Disposición inspirada en Sammie-Roto 2.
+"""Desktop interface: zgen-gui [shot]. Layout inspired by Sammie-Roto 2.
 
-La generación corre en un proceso `zgen` aparte: la ventana no se bloquea, cancelar libera
-la VRAM y lo hecho se reanuda igual que en la terminal.
+Generation runs in a separate `zgen` process: the window never blocks, cancelling frees
+the VRAM, and finished work is resumed just like in the terminal.
 """
 
 from __future__ import annotations
@@ -37,22 +37,22 @@ from . import __version__
 from .media import IMAGE_EXT, VIDEO_EXT, MediaError, _ocio_config, open_clip, open_matte
 from .viewer import _read_z, _small
 
-PROXY = 1280  # ancho del proxy del visor; el Z siempre se genera a resolución original
-Z_BUDGET = 2 << 30  # bytes de RAM para los proxies de Z
+PROXY = 1280  # viewer proxy width; Z is always generated at the original resolution
+Z_BUDGET = 2 << 30  # bytes of RAM for the Z proxies
 MODES = [
-    ("Relativo (0-1, 1 = cerca)", "relative"),
-    ("Métrico (Z en metros)", "metric"),
-    ("Inverso (1/Z, en 1/m)", "inverse"),
+    ("Relative (0-1, 1 = near)", "relative"),
+    ("Metric (Z in meters)", "metric"),
+    ("Inverse (1/Z, in 1/m)", "inverse"),
 ]
-PHASES = {"Leyendo": (0, 20), "Depth": (20, 25), "Escribiendo": (45, 55)}
-PROGRESS = re.compile(r"(Leyendo|Depth|Escala métrica|Escribiendo):\s+(\d+)%\|.*?\|\s*(\d+)/(\d+)")
+PHASES = {"Reading": (0, 20), "Depth": (20, 25), "Writing": (45, 55)}
+PROGRESS = re.compile(r"(Reading|Depth|Metric scale|Writing):\s+(\d+)%\|.*?\|\s*(\d+)/(\d+)")
 
 
-# --- Carga en segundo plano -------------------------------------------------------------------
+# --- Background loading -----------------------------------------------------------------------
 
 
 class Loader(QThread):
-    """Carga proxies en orden. Cada señal lleva el propio loader para descartar los obsoletos."""
+    """Loads proxies in order. Each signal carries its loader so stale ones can be discarded."""
 
     opened = Signal(object, object)
     item = Signal(object, int, object)
@@ -66,7 +66,7 @@ class Loader(QThread):
     def run(self) -> None:
         try:
             self.work(self)
-        except Exception as e:  # noqa: BLE001  se muestra en la consola
+        except Exception as e:  # noqa: BLE001  shown in the console
             if not self.stopped:
                 self.failed.emit(self, str(e) or type(e).__name__)
         if not self.stopped:
@@ -95,7 +95,7 @@ def clip_work(source: str, colorspace: str, exposure: float, start: int, missing
 
 
 def _each(job: Loader, func, pairs) -> None:
-    """func(valor) en paralelo, entregado en orden y con la RAM acotada."""
+    """func(value) in parallel, delivered in order and with bounded RAM."""
     pending: deque = deque()
     with ThreadPoolExecutor(6) as pool:
         for frame, value in chain(pairs, repeat((None, None), 12)):
@@ -113,7 +113,7 @@ def z_work(pattern: str, wanted: set[int]):
         clip = open_clip(pattern, allow_missing=True)
         pairs = [(f, p) for f, p in zip(clip.frames, clip.files) if f in wanted]
         if not pairs:
-            raise MediaError("El Z y el plano no comparten números de frame")
+            raise MediaError("The Z and the plate share no frame numbers")
         _, mode = _read_z(pairs[0][1])
         job.opened.emit(job, mode)
         fit = (Z_BUDGET / (2 * len(pairs)) * clip.width / clip.height) ** 0.5
@@ -137,7 +137,7 @@ def matte_work(source: str, clip, channel: str, offset: int):
     return work
 
 
-# --- Visor ------------------------------------------------------------------------------------
+# --- Viewer -----------------------------------------------------------------------------------
 
 
 def to_qimage(a: np.ndarray, fmt) -> QImage:
@@ -146,7 +146,7 @@ def to_qimage(a: np.ndarray, fmt) -> QImage:
 
 
 class Viewer(QWidget):
-    clicked = Signal(int, int)  # píxel de la imagen original, y desde arriba
+    clicked = Signal(int, int)  # pixel of the original image, y from the top
     hovered = Signal(object)
     zoomed = Signal()
     dropped = Signal(str)
@@ -160,8 +160,8 @@ class Viewer(QWidget):
         self.rgb = self.z = self.matte = None
         self.mode, self.wipe, self.mix = "rgb", 0.5, 0.5
         self.points: list[tuple[int, int, str, bool]] = []
-        self.message = "Arrastra aquí un video o una secuencia, o usa Archivo > Abrir"
-        self.zoom, self.center = None, QPointF()  # zoom None: ajustar a la ventana
+        self.message = "Drop a video or a sequence here, or use File > Open"
+        self.zoom, self.center = None, QPointF()  # zoom None: fit to window
         self._grab = None
 
     def scale(self) -> float:
@@ -286,7 +286,7 @@ class Viewer(QWidget):
 
 
 class FrameSlider(QSlider):
-    """Slider con el rango de trabajo (In/Out) y los frames con puntos medidos."""
+    """Slider showing the working range (In/Out) and the frames with measured points."""
 
     def __init__(self) -> None:
         super().__init__(Qt.Orientation.Horizontal)
@@ -310,7 +310,7 @@ class FrameSlider(QSlider):
             p.fillRect(QRectF(self._x(i) - 1, 0, 3, 5), QColor(0, 200, 60))
 
 
-# --- Ventana ----------------------------------------------------------------------------------
+# --- Window -----------------------------------------------------------------------------------
 
 
 def default_output(source: Path) -> Path:
@@ -322,7 +322,7 @@ def default_output(source: Path) -> Path:
 
 
 def as_sequence(path: str) -> str:
-    """plano.1001.exr -> plano.####.exr si hay más frames al lado."""
+    """shot.1001.exr -> shot.####.exr if there are more frames next to it."""
     p = Path(path)
     m = re.match(r"(.*?)(\d+)(\.[^.]+)\Z", p.name)
     if not m or p.suffix.lower() not in IMAGE_EXT:
@@ -361,7 +361,7 @@ def palette(dark: bool) -> QPalette:
 
 def apply_theme(dark: bool) -> None:
     app = QApplication.instance()
-    app.setStyleSheet("")  # con una hoja activa los widgets no heredan la paleta nueva
+    app.setStyleSheet("")  # with an active style sheet, widgets do not inherit the new palette
     app.setPalette(palette(dark))
     app.setStyleSheet(CHECKBOX)
 
@@ -376,7 +376,7 @@ class Window(QMainWindow):
         self.z: dict[int, np.ndarray] = {}
         self.mattes: dict[int, np.ndarray] = {}
         self.z_mode, self.z_range = "relative", [np.inf, -np.inf]
-        self.refs: list[list] = []  # [frame, x, y desde abajo, metros]
+        self.refs: list[list] = []  # [frame, x, y from the bottom, meters]
         self.span: tuple[int, int] | None = None
         self.jobs: dict[str, Loader] = {}
         self.retired: set[Loader] = set()
@@ -424,7 +424,7 @@ class Window(QMainWindow):
             self.restoreGeometry(geometry)
         self.log(f"zgenerator {__version__}")
 
-    # Construcción
+    # Construction
 
     def _menus(self) -> None:
         def add(menu, text, slot, key=None):
@@ -435,25 +435,25 @@ class Window(QMainWindow):
             menu.addAction(act)
             return act
 
-        m = self.menuBar().addMenu("&Archivo")
-        add(m, "Abrir video o secuencia…", self._ask_source, "Ctrl+O")
-        add(m, "Abrir matte…", self._ask_matte, "Ctrl+M")
-        add(m, "Abrir Z existente…", self._ask_z)
+        m = self.menuBar().addMenu("&File")
+        add(m, "Open video or sequence…", self._ask_source, "Ctrl+O")
+        add(m, "Open matte…", self._ask_matte, "Ctrl+M")
+        add(m, "Open existing Z…", self._ask_z)
         m.addSeparator()
-        add(m, "Salir", self.close, "Ctrl+Q")
-        m = self.menuBar().addMenu("&Ver")
+        add(m, "Quit", self.close, "Ctrl+Q")
+        m = self.menuBar().addMenu("&View")
         for i in range(self.view.count()):
             add(m, self.view.itemText(i), lambda i=i: self.view.setCurrentIndex(i), str(i + 1))
         m.addSeparator()
-        add(m, "Ajustar a la ventana", self.viewer.fit, "F")
-        add(m, "100 %", lambda: self.viewer.set_zoom(1.0), "Ctrl+1")
+        add(m, "Fit to window", self.viewer.fit, "F")
+        add(m, "100%", lambda: self.viewer.set_zoom(1.0), "Ctrl+1")
         m.addSeparator()
-        self.dark = QAction("Tema oscuro", self, checkable=True)
+        self.dark = QAction("Dark theme", self, checkable=True)
         self.dark.setChecked(self.prefs.value("dark", True, bool))
         self.dark.toggled.connect(apply_theme)
         m.addAction(self.dark)
-        m = self.menuBar().addMenu("A&yuda")
-        add(m, "Atajos y controles", self._help, "F1")
+        m = self.menuBar().addMenu("&Help")
+        add(m, "Shortcuts and controls", self._help, "F1")
         for key, slot in {
             "Space": self._toggle_play,
             "Left": lambda: self._step(-1),
@@ -490,18 +490,18 @@ class Window(QMainWindow):
             controls.addWidget(b)
             return b
 
-        button("", "Frame anterior (←)", lambda: self._step(-1), icons.SP_MediaSeekBackward)
-        self.play_btn = button("", "Reproducir (espacio)", self._toggle_play, icons.SP_MediaPlay)
-        button("", "Frame siguiente (→)", lambda: self._step(1), icons.SP_MediaSeekForward)
-        button("In", "Inicio del rango (I)", lambda: self._mark(0)).setMaximumWidth(44)
-        button("Out", "Fin del rango (O)", lambda: self._mark(1)).setMaximumWidth(44)
-        button("Todo", "Procesar el clip completo", self._clear_span).setMaximumWidth(56)
+        button("", "Previous frame (←)", lambda: self._step(-1), icons.SP_MediaSeekBackward)
+        self.play_btn = button("", "Play (space)", self._toggle_play, icons.SP_MediaPlay)
+        button("", "Next frame (→)", lambda: self._step(1), icons.SP_MediaSeekForward)
+        button("In", "Range start (I)", lambda: self._mark(0)).setMaximumWidth(44)
+        button("Out", "Range end (O)", lambda: self._mark(1)).setMaximumWidth(44)
+        button("All", "Process the whole clip", self._clear_span).setMaximumWidth(56)
         self.span_label = QLabel()
         controls.addWidget(self.span_label)
         controls.addStretch(1)
         self.show_matte = QCheckBox("Matte")
-        self.show_points = QCheckBox("Puntos")
-        self.false_color = QCheckBox("Falso color")
+        self.show_points = QCheckBox("Points")
+        self.false_color = QCheckBox("False color")
         for box in (self.show_matte, self.show_points):
             box.setChecked(True)
         for box in (self.show_matte, self.show_points, self.false_color):
@@ -510,10 +510,10 @@ class Window(QMainWindow):
             controls.addWidget(box)
         self.view = QComboBox()
         self.view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        for text, mode in (("RGB", "rgb"), ("Z", "z"), ("Wipe RGB / Z", "wipe"), ("Mezcla 50 %", "mix")):
+        for text, mode in (("RGB", "rgb"), ("Z", "z"), ("Wipe RGB / Z", "wipe"), ("Mix 50%", "mix")):
             self.view.addItem(text, mode)
         self.view.currentIndexChanged.connect(self._refresh)
-        controls.addWidget(QLabel("Vista:"))
+        controls.addWidget(QLabel("View:"))
         controls.addWidget(self.view)
         col = QVBoxLayout()
         col.addLayout(row)
@@ -525,13 +525,13 @@ class Window(QMainWindow):
         col = QVBoxLayout(panel)
         col.setContentsMargins(0, 4, 0, 0)
         head = QHBoxLayout()
-        head.addWidget(QLabel("<b>Distancias medidas</b>"), 1)
-        clear = QPushButton("Borrar todas")
+        head.addWidget(QLabel("<b>Measured distances</b>"), 1)
+        clear = QPushButton("Delete all")
         clear.clicked.connect(lambda: self._set_refs([]))
         head.addWidget(clear)
         col.addLayout(head)
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["Frame", "X", "Y", "Metros", ""])
+        self.table.setHorizontalHeaderLabels(["Frame", "X", "Y", "Meters", ""])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -544,7 +544,7 @@ class Window(QMainWindow):
         panel = QWidget()
         col = QVBoxLayout(panel)
         col.setContentsMargins(0, 4, 0, 0)
-        col.addWidget(QLabel("<b>Consola</b>"))
+        col.addWidget(QLabel("<b>Console</b>"))
         self.console = QPlainTextEdit(readOnly=True)
         self.console.setMaximumBlockCount(5000)
         self.console.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
@@ -589,7 +589,7 @@ class Window(QMainWindow):
             row = QHBoxLayout()
             row.addWidget(edit, 1)
             b = QPushButton("…")
-            b.setAccessibleName(f"Elegir {title.lower()}")
+            b.setAccessibleName(f"Choose {title.lower()}")
             b.setMaximumWidth(32)
             b.clicked.connect(lambda *_: ask())
             row.addWidget(b)
@@ -597,8 +597,8 @@ class Window(QMainWindow):
 
         # Depth
         col = tab("Depth")
-        form = group(col, "Entrada")
-        self.source_label = QLabel("Sin plano", wordWrap=True)
+        form = group(col, "Input")
+        self.source_label = QLabel("No shot", wordWrap=True)
         form.addRow(self.source_label)
         self.colorspace = QComboBox(editable=True)
         self.colorspace.addItems(["auto", "srgb", "linear", "acescg"])
@@ -611,15 +611,15 @@ class Window(QMainWindow):
         self.colorspace.completer().setCompletionMode(
             self.colorspace.completer().CompletionMode.PopupCompletion
         )
-        self.colorspace.setToolTip("auto: EXR lineal, el resto sRGB. Escribe para buscar en OCIO")
+        self.colorspace.setToolTip("auto: EXR linear, others sRGB. Type to search OCIO")
         form.addRow("Colorspace", self.colorspace)
         self.exposure = spin(0, -10, 10, 0.5, 2, " stops")
-        self.exposure.setToolTip("Solo cambia lo que ven el modelo y el visor")
-        form.addRow("Exposición", self.exposure)
+        self.exposure.setToolTip("Only changes what the model and the viewer see")
+        form.addRow("Exposure", self.exposure)
         self.start = spin(1, 0, 9_999_999)
-        self.start.setToolTip("Número del primer frame de un video")
-        form.addRow("Primer frame", self.start)
-        self.missing = QCheckBox("Permitir frames faltantes")
+        self.start.setToolTip("Number of a video's first frame")
+        form.addRow("First frame", self.start)
+        self.missing = QCheckBox("Allow missing frames")
         form.addRow(self.missing)
         self.colorspace.activated.connect(self._queue_reload)
         self.colorspace.lineEdit().editingFinished.connect(self._queue_reload)
@@ -627,109 +627,109 @@ class Window(QMainWindow):
             w.valueChanged.connect(self._queue_reload)
         self.missing.toggled.connect(self._queue_reload)
 
-        form = group(col, "Canal Z")
+        form = group(col, "Z channel")
         self.mode = QComboBox()
         for text, value in MODES:
             self.mode.addItem(text, value)
         self.mode.currentIndexChanged.connect(self._sync)
-        form.addRow("Modo", self.mode)
-        self.invert = QCheckBox("Invertir (0 = cerca)")
+        form.addRow("Mode", self.mode)
+        self.invert = QCheckBox("Invert (0 = near)")
         form.addRow(self.invert)
         self.max_distance = spin(1000, 1, 100_000, 10, 1, " m")
-        form.addRow("Distancia máx.", self.max_distance)
+        form.addRow("Max. distance", self.max_distance)
 
-        form = group(col, "Cortes")
+        form = group(col, "Cuts")
         self.cuts = QComboBox()
-        for text, value in (("Detectar", "auto"), ("Un solo plano", "none"), ("Manual", "manual")):
+        for text, value in (("Detect", "auto"), ("Single shot", "none"), ("Manual", "manual")):
             self.cuts.addItem(text, value)
         self.cuts.currentIndexChanged.connect(self._sync)
-        form.addRow("Planos", self.cuts)
+        form.addRow("Shots", self.cuts)
         self.cut_list = QLineEdit(placeholderText="1050, 1100")
         form.addRow("Frames", self.cut_list)
-        self.cut_here = QPushButton("Añadir frame actual")
+        self.cut_here = QPushButton("Add current frame")
         self.cut_here.clicked.connect(self._add_cut)
         form.addRow(self.cut_here)
 
-        form = group(col, "Calidad")
-        self.refine = QCheckBox("Refinar bordes con el RGB", checked=True)
+        form = group(col, "Quality")
+        self.refine = QCheckBox("Refine edges using RGB", checked=True)
         form.addRow(self.refine)
         self.size_px = spin(518, 140, 1400, 14, None, " px")
-        self.size_px.setToolTip("Lado corto para el modelo. Más alto: más detalle, VRAM y tiempo")
-        form.addRow("Resolución", self.size_px)
+        self.size_px.setToolTip("Short side for the model. Higher: more detail, VRAM and time")
+        form.addRow("Resolution", self.size_px)
         col.addStretch(1)
 
-        # Cámara
-        col = tab("Cámara")
+        # Camera
+        col = tab("Camera")
         self.camera_hint = QLabel(
-            "Solo se usa en los modos métrico e inverso. Hace falta la focal o una distancia "
-            "medida; con ambas el resultado es más preciso.", wordWrap=True,
+            "Only used in metric and inverse modes. The focal length or a measured distance is "
+            "required; with both, the result is more accurate.", wordWrap=True,
         )
         col.addWidget(self.camera_hint)
-        form = group(col, "Lente")
+        form = group(col, "Lens")
         self.lens_box = form.parentWidget()
         self.lens = QComboBox()
         for text, value in (
-            ("Desconocida", ""), ("Focal en mm", "--focal-mm"),
-            ("Focal en píxeles", "--focal-px"), ("FOV horizontal", "--hfov"),
+            ("Unknown", ""), ("Focal length in mm", "--focal-mm"),
+            ("Focal length in pixels", "--focal-px"), ("Horizontal FOV", "--hfov"),
         ):
             self.lens.addItem(text, value)
         self.lens.currentIndexChanged.connect(self._sync)
-        form.addRow("Dato", self.lens)
+        form.addRow("Type", self.lens)
         self.focal = spin(35, 0.1, 100_000, 1, 2)
-        form.addRow("Valor", self.focal)
+        form.addRow("Value", self.focal)
         self.sensor = spin(36, 1, 100, 0.1, 2, " mm")
-        form.addRow("Ancho sensor", self.sensor)
-        form = group(col, "Añadir distancia medida")
+        form.addRow("Sensor width", self.sensor)
+        form = group(col, "Add measured distance")
         self.point_box = form.parentWidget()
         self.meters = spin(3, 0.01, 100_000, 0.1, 2, " m")
-        form.addRow("Distancia", self.meters)
-        hint(form, "Clic izquierdo en el visor: añade un punto a esta distancia de la cámara.")
+        form.addRow("Distance", self.meters)
+        hint(form, "Left click in the viewer: adds a point at this distance from the camera.")
         col.addStretch(1)
 
         # Matte
         col = tab("Matte")
-        form = group(col, "Matte del sujeto")
-        self.matte = QLineEdit(placeholderText="Ninguno")
-        path_row(form, "Archivo", self.matte, self._ask_matte)
+        form = group(col, "Subject matte")
+        self.matte = QLineEdit(placeholderText="None")
+        path_row(form, "File", self.matte, self._ask_matte)
         self.matte_channel = QLineEdit("auto")
-        form.addRow("Canal", self.matte_channel)
+        form.addRow("Channel", self.matte_channel)
         self.matte_offset = spin(0, -999_999, 999_999)
-        self.matte_offset.setToolTip("Frame del matte menos frame del plano")
+        self.matte_offset.setToolTip("Matte frame minus plate frame")
         form.addRow("Offset", self.matte_offset)
-        clear = QPushButton("Quitar matte")
+        clear = QPushButton("Remove matte")
         clear.clicked.connect(lambda: (self.matte.clear(), self._queue_matte()))
         form.addRow(clear)
-        hint(form, "Define el borde del sujeto en el Z. Se ve en rojo en el visor: comprueba "
-                   "que coincide en un frame con movimiento.")
+        hint(form, "Defines the subject's edge in the Z. Shown in red in the viewer: check "
+                   "that it matches on a frame with motion.")
         for w in (self.matte, self.matte_channel):
             w.editingFinished.connect(self._queue_matte)
         self.matte_offset.valueChanged.connect(self._queue_matte)
         col.addStretch(1)
 
-        # Salida
-        col = tab("Salida")
-        form = group(col, "Archivo")
-        self.output = QLineEdit(placeholderText="out/plano.####.exr")
+        # Output
+        col = tab("Output")
+        form = group(col, "File")
+        self.output = QLineEdit(placeholderText="out/shot.####.exr")
         path_row(form, "EXR", self.output, self._ask_output)
-        self.with_rgb = QCheckBox("Incluir canales originales")
-        self.with_rgb.setToolTip("RGB, metadatos y Z en un solo EXR")
+        self.with_rgb = QCheckBox("Include original channels")
+        self.with_rgb.setToolTip("RGB, metadata and Z in a single EXR")
         form.addRow(self.with_rgb)
-        self.preview = QCheckBox("Crear MP4 de revisión")
+        self.preview = QCheckBox("Create review MP4")
         form.addRow(self.preview)
-        self.overwrite = QCheckBox("Reemplazar EXR existentes")
+        self.overwrite = QCheckBox("Overwrite existing EXRs")
         form.addRow(self.overwrite)
-        folder = QPushButton("Abrir carpeta de salida")
+        folder = QPushButton("Open output folder")
         folder.clicked.connect(self._open_folder)
         form.addRow(folder)
         col.addStretch(1)
 
-        self.generate = QPushButton("Generar Z")
+        self.generate = QPushButton("Generate Z")
         self.generate.setMinimumHeight(38)
         self.generate.clicked.connect(self.start_run)
-        self.cancel = QPushButton("Cancelar", enabled=False)
+        self.cancel = QPushButton("Cancel", enabled=False)
         self.cancel.setMinimumHeight(38)
         self.cancel.clicked.connect(self.cancel_run)
-        self.bar = QProgressBar(textVisible=True, value=0, format="Listo")
+        self.bar = QProgressBar(textVisible=True, value=0, format="Ready")
         row = QHBoxLayout()
         row.addWidget(self.generate, 2)
         row.addWidget(self.cancel, 1)
@@ -740,7 +740,7 @@ class Window(QMainWindow):
         col.addWidget(tabs, 1)
         col.addWidget(self.bar)
         col.addLayout(row)
-        # La rueda desplaza el panel: no debe cambiar un valor por accidente.
+        # The wheel scrolls the panel: it must not change a value by accident.
         for w in [*side.findChildren(QSpinBox), *side.findChildren(QDoubleSpinBox),
                   *side.findChildren(QComboBox)]:
             w.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -780,16 +780,16 @@ class Window(QMainWindow):
         box.open()
 
     def _help(self) -> None:
-        box = QMessageBox(QMessageBox.Icon.NoIcon, "Atajos y controles", (
-            "Rueda: zoom\nBotón central: desplazar\nF: ajustar\n"
-            "Clic izquierdo: añadir distancia medida (métrico o inverso)\n"
-            "Arrastrar la línea naranja: wipe\n\nEspacio: reproducir\n← →: frame a frame\n"
-            "Inicio / Fin: primer o último frame\nI / O: rango a procesar\n1-4: vista"
+        box = QMessageBox(QMessageBox.Icon.NoIcon, "Shortcuts and controls", (
+            "Wheel: zoom\nMiddle button: pan\nF: fit\n"
+            "Left click: add measured distance (metric or inverse)\n"
+            "Drag the orange line: wipe\n\nSpace: play\n← →: frame by frame\n"
+            "Home / End: first or last frame\nI / O: range to process\n1-4: view"
         ), parent=self)
         box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         box.open()
 
-    # Carga
+    # Loading
 
     def _start_job(self, name: str, work, opened, item, done=None) -> None:
         self._stop_job(name)
@@ -814,7 +814,7 @@ class Window(QMainWindow):
 
     def open_source(self, path: str) -> None:
         if self.proc:
-            self.error("Hay un proceso en marcha. Espera a que termine o cancélalo")
+            self.error("A process is running. Wait for it to finish or cancel it")
             return
         self.source = as_sequence(path)
         self.prefs.setValue("folder", str(Path(path).parent))
@@ -842,15 +842,15 @@ class Window(QMainWindow):
 
     def _reload(self) -> None:
         if self.proc:
-            self.reload_timer.start()  # el plano no cambia bajo un proceso en marcha
+            self.reload_timer.start()  # the shot does not change under a running process
             return
         self.loaded_key = self._input_key()
         self.stop_play()
         self.rgb.clear()
         self.viewer.rgb = None
-        self.viewer.message = "Abriendo…"
+        self.viewer.message = "Opening…"
         self.viewer.update()
-        self.source_label.setText(f"Abriendo {Path(self.source).name}…")
+        self.source_label.setText(f"Opening {Path(self.source).name}…")
         self.old_clip, self.clip = self.clip, None
         self._sync()
         self._start_job("clip", clip_work(*self.loaded_key), self._opened, self._got_rgb, self._loaded)
@@ -861,7 +861,7 @@ class Window(QMainWindow):
         self.matte_key = None
         if old and old.frames != clip.frames:
             if self.refs or self.span:
-                self.log("Cambió la numeración: se quitan los puntos y el rango")
+                self.log("Frame numbering changed: points and range removed")
             self.span = None
             self._set_refs([])
             self._stop_job("z")
@@ -887,12 +887,12 @@ class Window(QMainWindow):
         if frame == self.frame:
             self._refresh()
         if not self.proc:
-            self.statusBar().showMessage(f"Cargando visor: {len(self.rgb)}/{len(self.clip)}", 1500)
+            self.statusBar().showMessage(f"Loading viewer: {len(self.rgb)}/{len(self.clip)}", 1500)
 
     def _loaded(self) -> None:
         if self.clip is None:
-            self.source_label.setText("No se pudo abrir")
-            self.viewer.message = "No se pudo abrir el plano"
+            self.source_label.setText("Could not open")
+            self.viewer.message = "Could not open the shot"
             self.viewer.update()
 
     def load_z(self, pattern: str, wanted: list[int] | None = None) -> None:
@@ -940,10 +940,10 @@ class Window(QMainWindow):
 
         self._start_job(
             "matte", matte_work(text, clip, key[1], key[2]),
-            lambda channel: self.log(f"Matte: canal '{channel}'"), got,
+            lambda channel: self.log(f"Matte: channel '{channel}'"), got,
         )
 
-    # Diálogos
+    # Dialogs
 
     def _ask(self, title: str, exts, save: str | None = None) -> str:
         if save is not None:
@@ -953,25 +953,25 @@ class Window(QMainWindow):
             )[0]
         globs = " ".join(f"*{e} *{e.upper()}" for e in sorted(exts))
         folder = self.prefs.value("folder", str(Path.home()))
-        return QFileDialog.getOpenFileName(self, title, folder, f"Compatibles ({globs});;Todos (*)")[0]
+        return QFileDialog.getOpenFileName(self, title, folder, f"Supported ({globs});;All (*)")[0]
 
     def _ask_source(self) -> None:
-        if path := self._ask("Abrir video o un frame de la secuencia", VIDEO_EXT | IMAGE_EXT):
+        if path := self._ask("Open a video or one frame of the sequence", VIDEO_EXT | IMAGE_EXT):
             self.open_source(path)
 
     def _ask_matte(self) -> None:
-        if path := self._ask("Abrir un frame del matte", IMAGE_EXT):
+        if path := self._ask("Open one frame of the matte", IMAGE_EXT):
             self.matte.setText(as_sequence(path))
             self._queue_matte()
 
     def _ask_z(self) -> None:
         if self.clip is None:
-            self.error("Abre primero el plano")
-        elif path := self._ask("Abrir un frame del Z", {".exr"}):
+            self.error("Open the shot first")
+        elif path := self._ask("Open one frame of the Z", {".exr"}):
             self.load_z(as_sequence(path))
 
     def _ask_output(self) -> None:
-        if path := self._ask("Guardar Z como", None, self.output.text()):
+        if path := self._ask("Save Z as", None, self.output.text()):
             p = Path(path)
             stem = p.stem if re.search(r"#|%0?\d*d", p.stem) else f"{p.stem}.####"
             self.output.setText(str(p.with_name(f"{stem}.exr")))
@@ -981,9 +981,9 @@ class Window(QMainWindow):
         if self.output.text() and folder.is_dir():
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
         else:
-            self.error("La carpeta de salida aún no existe")
+            self.error("The output folder does not exist yet")
 
-    # Reproducción y rango
+    # Playback and range
 
     def _goto(self, index: int) -> None:
         self.slider.setValue(index)
@@ -1012,7 +1012,7 @@ class Window(QMainWindow):
         a, b = self.slider.span or (0, self.slider.maximum())
         i = self.slider.value() + 1
         i = i if a <= i <= b else a
-        if self.clip.frames[i] in self.rgb:  # espera al visor en vez de mostrar huecos
+        if self.clip.frames[i] in self.rgb:  # wait for the viewer instead of showing gaps
             self._goto(i)
 
     def _mark(self, end: int) -> None:
@@ -1047,16 +1047,16 @@ class Window(QMainWindow):
         if self.matte.text():
             self._queue_matte()
 
-    # Puntos medidos
+    # Measured points
 
     def _add_point(self, x: int, y: int) -> None:
         if not self.clip:
             return
         if self.mode.currentData() == "relative":
-            self.statusBar().showMessage("Las distancias medidas necesitan modo métrico o inverso", 4000)
+            self.statusBar().showMessage("Measured distances need metric or inverse mode", 4000)
             return
         self._set_refs([*self.refs, [self.frame, x, self.clip.height - 1 - y, self.meters.value()]])
-        self.log(f"Punto: frame {self.frame}, ({x}, {self.clip.height - 1 - y}), {self.meters.value():g} m")
+        self.log(f"Point: frame {self.frame}, ({x}, {self.clip.height - 1 - y}), {self.meters.value():g} m")
 
     def _set_refs(self, refs: list[list]) -> None:
         self.refs = refs
@@ -1068,7 +1068,7 @@ class Window(QMainWindow):
                 if c != 3:
                     item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.table.setItem(r, c, item)
-            b = QPushButton("Borrar")
+            b = QPushButton("Delete")
             b.clicked.connect(lambda *_, ref=ref: self._set_refs([q for q in self.refs if q is not ref]))
             self.table.setCellWidget(r, 4, b)
         self.table.blockSignals(False)
@@ -1081,7 +1081,7 @@ class Window(QMainWindow):
                 raise ValueError
             self.refs[item.row()][3] = value
         except ValueError:
-            self.statusBar().showMessage("La distancia debe ser un número mayor que 0", 4000)
+            self.statusBar().showMessage("The distance must be a number greater than 0", 4000)
         self._set_refs(self.refs)
 
     def _add_cut(self) -> None:
@@ -1089,7 +1089,7 @@ class Window(QMainWindow):
             cuts = {int(v) for v in re.findall(r"\d+", self.cut_list.text())} | {self.frame}
             self.cut_list.setText(", ".join(map(str, sorted(cuts))))
 
-    # Dibujo
+    # Drawing
 
     def _show(self, *_) -> None:
         if self.clip:
@@ -1103,7 +1103,7 @@ class Window(QMainWindow):
         fmt = QImage.Format
         jpg = self.rgb.get(self.frame)
         if self.clip:
-            v.message = "" if jpg is not None else "Cargando frame…"
+            v.message = "" if jpg is not None else "Loading frame…"
         v.rgb = None if jpg is None else to_qimage(cv2.imdecode(jpg, 1), fmt.Format_BGR888)
         z, v.z = self.z.get(self.frame), None
         if z is not None and v.mode != "rgb":
@@ -1117,8 +1117,8 @@ class Window(QMainWindow):
         png, v.matte = self.mattes.get(self.frame), None
         if png is not None and self.show_matte.isChecked():
             m = cv2.imdecode(png, 0)
-            over = np.zeros((*m.shape, 4), np.uint8)  # BGRA premultiplicado
-            if v.mode == "rgb" or v.z is None:  # sobre el Z, solo el contorno: no debe teñirlo
+            over = np.zeros((*m.shape, 4), np.uint8)  # premultiplied BGRA
+            if v.mode == "rgb" or v.z is None:  # over Z, outline only: it must not tint it
                 over[..., 2] = over[..., 3] = (m * 0.3).astype(np.uint8)
             edges = cv2.findContours((m > 127).astype(np.uint8), cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)[0]
             cv2.drawContours(over, edges, -1, (0, 0, 220, 255), 1)
@@ -1146,13 +1146,13 @@ class Window(QMainWindow):
                     text += f"   Z ≈ {value:.4f}" + (" 1/m" if self.z_mode == "inverse" else "")
         self.position.setText(text)
 
-    # Proceso
+    # Process
 
     def arguments(self) -> list[str]:
-        """La misma línea que se escribiría en la terminal."""
+        """The same line you would type in the terminal."""
         out = self.output.text().strip()
         if not out:
-            raise MediaError("Falta el archivo de salida")
+            raise MediaError("The output file is missing")
         source, colorspace, exposure, start, missing = self._input_key()
         mode = self.mode.currentData()
         args = [source, f"--output={out}", "--mode", mode, "--colorspace", colorspace]
@@ -1168,7 +1168,7 @@ class Window(QMainWindow):
         if cuts == "manual":
             cuts = ",".join(re.findall(r"\d+", self.cut_list.text()))
             if not cuts:
-                raise MediaError("Cortes en manual: indica al menos un frame")
+                raise MediaError("Manual cuts: enter at least one frame")
         args.append(f"--cuts={cuts}")
         if mode == "relative":
             args += ["--invert"] if self.invert.isChecked() else []
@@ -1176,8 +1176,8 @@ class Window(QMainWindow):
             lens = self.lens.currentData()
             if not lens and not self.refs:
                 raise MediaError(
-                    "El modo métrico o inverso necesita la focal o una distancia medida. "
-                    "Indícala en la pestaña Cámara"
+                    "Metric and inverse modes need the focal length or a measured distance. "
+                    "Set it in the Camera tab"
                 )
             if lens:
                 args.append(f"{lens}={self.focal.value()}")
@@ -1205,19 +1205,19 @@ class Window(QMainWindow):
             return
         if self._input_key() != self.loaded_key:
             self._queue_reload()
-            self.statusBar().showMessage("Recargando el plano con los cambios. Vuelve a pulsar", 4000)
+            self.statusBar().showMessage("Reloading the shot with the changes. Click again", 4000)
             return
         try:
             args = self.arguments()
         except MediaError as e:
             self.error(str(e))
             return
-        self._stop_job("z")  # va a reescribirse
+        self._stop_job("z")  # it will be rewritten
         self.z.clear()
         self._refresh()
         self.cancelled, self.tail, self.failure = False, "", ""
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        # Lo que se procesa, aunque se cambie el rango o la salida mientras corre.
+        # What is being processed, even if the range or output changes while it runs.
         self.run_output, self.run_frames = self.output.text().strip(), self._work_frames()
         self.log("")
         proc = self.proc = QProcess(self)
@@ -1230,7 +1230,7 @@ class Window(QMainWindow):
         proc.finished.connect(self._finished)
         proc.errorOccurred.connect(self._broken)
         self.bar.setValue(0)
-        self.bar.setFormat("Iniciando…")
+        self.bar.setFormat("Starting…")
         self._sync()
         proc.start(sys.executable, ["-m", "zgenerator.cli", *args])
 
@@ -1238,7 +1238,7 @@ class Window(QMainWindow):
         if self.proc:
             self.cancelled = True
             self.cancel.setEnabled(False)
-            self.bar.setFormat("Cancelando…")
+            self.bar.setFormat("Cancelling…")
             self.proc.terminate()
 
     def _output(self) -> None:
@@ -1259,8 +1259,8 @@ class Window(QMainWindow):
 
     def _broken(self, what) -> None:
         if what == QProcess.ProcessError.FailedToStart:
-            self._end("No arrancó")
-            self.error("No se pudo iniciar zgen")
+            self._end("Did not start")
+            self.error("Could not start zgen")
 
     def _finished(self, code: int, _status) -> None:
         if not self.proc:
@@ -1269,14 +1269,14 @@ class Window(QMainWindow):
         if self.tail.startswith("Error:"):
             self.failure = self.tail[6:].strip()
         if self.cancelled:
-            self._end("Cancelado")
-            self.log("Cancelado. Pulsa Generar Z con los mismos ajustes para reanudar.")
+            self._end("Cancelled")
+            self.log("Cancelled. Click Generate Z with the same settings to resume.")
         elif code == 0:
-            self._end("Terminado", 100)
+            self._end("Finished", 100)
             self.load_z(self.run_output, self.run_frames)
         else:
             self._end("Error")
-            self.error(self.failure or f"zgen terminó con código {code}. Mira la consola")
+            self.error(self.failure or f"zgen exited with code {code}. See the console")
 
     def _end(self, text: str, value: int = 0) -> None:
         if self.proc:
@@ -1308,13 +1308,13 @@ class Window(QMainWindow):
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if args and args[0] in ("-h", "--help"):
-        print("uso: zgen-gui [video | plano.####.exr | carpeta]")
+        print("usage: zgen-gui [video | shot.####.exr | folder]")
         return 0
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("zgenerator")
     app.setDesktopFileName("zgenerator")
     app.setStyle("Fusion")
-    torch.set_num_threads(1)  # el visor ya reparte los frames entre hilos
+    torch.set_num_threads(1)  # the viewer already spreads frames across threads
     window = Window()
     apply_theme(window.dark.isChecked())
     import OpenImageIO as oiio
@@ -1322,9 +1322,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         window.colorspace.addItems(oiio.ColorConfig(_ocio_config()).getColorSpaceNames())
     except MediaError as e:
-        window.log(f"Aviso: {e}")
+        window.log(f"Warning: {e}")
     signal.signal(signal.SIGINT, lambda *_: window.close())
-    tick = QTimer(window, interval=250, timeout=lambda: None)  # deja que Python atienda Ctrl+C
+    tick = QTimer(window, interval=250, timeout=lambda: None)  # lets Python handle Ctrl+C
     tick.start()
     window.show()
     if args:

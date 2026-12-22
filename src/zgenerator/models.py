@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Hector Capossiello
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Inferencia: Video Depth Anything Small (relativo, estable) y DA3METRIC-LARGE (escala)."""
+"""Inference: Video Depth Anything Small (relative, stable) and DA3METRIC-LARGE (scale)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ VDA_REV = "256875362cff76724b920335dfb4b29dd611f66e"
 DA3_REPO = "depth-anything/DA3METRIC-LARGE"
 DA3_REV = "4010e39f3634a45bc60553321fb49fb760bd594e"
 
-# Constantes del modelo VDA: ventana de 32 con 10 frames de contexto (2 keyframes + 8 de overlap).
+# VDA model constants: 32-frame window with 10 context frames (2 keyframes + 8 overlap).
 WINDOW, OVERLAP, BLEND = 32, 10, 8
 KEYFRAMES = [0, 12, 24, 25, 26, 27, 28, 29, 30, 31]
 STEP = WINDOW - OVERLAP
@@ -30,18 +30,18 @@ def _weights(repo: str, name: str, rev: str) -> str:
     logging.getLogger("huggingface_hub").setLevel(logging.ERROR)
     try:
         return hf_hub_download(repo, name, revision=rev, local_files_only=True)
-    except Exception:  # no está en la cache local
+    except Exception:  # not in the local cache
         pass
     try:
         return hf_hub_download(repo, name, revision=rev)
-    except Exception as e:  # sin red, proxy, disco lleno...
+    except Exception as e:  # no network, proxy, full disk...
         raise RuntimeError(
-            f"No se pudo descargar el modelo {repo}. Hace falta internet la primera vez ({e})"
+            f"Could not download the model {repo}. Internet access is needed the first time ({e})"
         ) from e
 
 
 def model_size(width: int, height: int, short_side: int = 518) -> tuple[int, int]:
-    """Tamaño (w, h) de trabajo: múltiplos de 14, con el área limitada a la de 16:9."""
+    """Working size (w, h): multiples of 14, with the area limited to that of 16:9."""
     ratio = max(width, height) / min(width, height)
     if ratio > 1.78:
         short_side = short_side * 1.777 / ratio
@@ -71,7 +71,7 @@ def load_vda(device: str = "cuda") -> torch.nn.Module:
 
 
 def fit_affine(x: torch.Tensor, y: torch.Tensor, w: torch.Tensor | None = None):
-    """Mínimos cuadrados y ≈ a·x + b, centrado para no perder precisión."""
+    """Least squares y ≈ a·x + b, centered to avoid losing precision."""
     x, y = x.double().flatten(), y.double().flatten()
     w = torch.ones_like(x) if w is None else w.double().flatten()
     s = w.sum()
@@ -90,14 +90,14 @@ def infer_disparity(
     n: int,
     device: str = "cuda",
 ) -> Iterator[tuple[int, np.ndarray]]:
-    """Produce (índice, disparidad HxW) de un plano. Más alto = más cerca.
+    """Yields (index, HxW disparity) for a shot. Higher = nearer.
 
-    Mismo algoritmo que `infer_video_depth` del repo original, pero por streaming: en memoria
-    solo hay una ventana, sea cual sea la duración del plano.
+    Same algorithm as `infer_video_depth` in the original repo, but streaming: only one
+    window is held in memory, whatever the length of the shot.
     """
     prev_input = None
-    refs: torch.Tensor | None = None  # keyframes ya alineados
-    tail: torch.Tensor | None = None  # últimos BLEND frames, pendientes de mezclar
+    refs: torch.Tensor | None = None  # keyframes already aligned
+    tail: torch.Tensor | None = None  # last BLEND frames, waiting to be blended
     ramp = torch.linspace(0, 1, BLEND, device=device).view(-1, 1, 1)
 
     for start in range(0, n, STEP):
@@ -130,7 +130,7 @@ def infer_disparity(
 
 
 class MetricNet(torch.nn.Module):
-    """Solo backbone y head de DA3METRIC-LARGE."""
+    """Only the backbone and head of DA3METRIC-LARGE."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -160,15 +160,15 @@ def load_metric(device: str = "cuda") -> MetricNet:
 
 @torch.inference_mode()
 def infer_metric(net: MetricNet, rgb: np.ndarray, focal_px: float, device: str = "cuda"):
-    """Z en metros y máscara de cielo. `focal_px` se mide a la resolución de `rgb`."""
+    """Z in meters and sky mask. `focal_px` is measured at the resolution of `rgb`."""
     depth, sky = net(_normalize(rgb[None], device))
     return depth[0].float() * focal_px / 300.0, sky[0] >= 0.3
 
 
 def fit_metric(disp: list[torch.Tensor], z: list[torch.Tensor], sky: list[torch.Tensor]):
-    """Una sola (escala, offset) por plano tal que 1/Z ≈ escala·disparidad + offset.
+    """A single (scale, offset) per shot such that 1/Z ≈ scale·disparity + offset.
 
-    Robusto: reponderación tipo Huber sobre el error relativo, y sin cielo.
+    Robust: Huber-style reweighting of the relative error, excluding the sky.
     """
     d, inv = [], []
     for di, zi, si in zip(disp, z, sky):
@@ -177,8 +177,8 @@ def fit_metric(disp: list[torch.Tensor], z: list[torch.Tensor], sky: list[torch.
         inv.append(1.0 / zi[ok][::7])
     x, y = torch.cat(d), torch.cat(inv)
     if x.numel() < 100:
-        raise RuntimeError("No hay suficientes píxeles válidos para estimar la escala métrica")
-    base = 1.0 / y.clamp_min(1e-3) ** 2  # error relativo en 1/Z equivale a error relativo en Z
+        raise RuntimeError("Not enough valid pixels to estimate the metric scale")
+    base = 1.0 / y.clamp_min(1e-3) ** 2  # relative error in 1/Z equals relative error in Z
     w = base
     for _ in range(20):
         a, b = fit_affine(x, y, w)
@@ -186,5 +186,5 @@ def fit_metric(disp: list[torch.Tensor], z: list[torch.Tensor], sky: list[torch.
         k = 1.345 * 1.4826 * r.median().clamp_min(1e-4)
         w = base * (k / r.clamp_min(1e-9)).clamp_max(1.0)
     if a <= 0:
-        raise RuntimeError("El ajuste métrico no es coherente (escala negativa) en este plano")
+        raise RuntimeError("The metric fit is inconsistent (negative scale) in this shot")
     return a, b, float(r.median())

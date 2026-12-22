@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Hector Capossiello
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Escena de referencia con Z real. Uso: blender -b --factory-startup -P make_gt.py -- OUT N"""
+"""Reference scene with true Z. Usage: blender -b --factory-startup -P make_gt.py -- OUT N"""
 import math, random, sys
 import bpy
 
@@ -38,7 +38,7 @@ wall = mat((0.7, 0.68, 0.62), 2.0)
 add(P.primitive_cube_add, wall, size=1, location=(0, 22, 3)).scale = (40, 0.3, 6)
 add(P.primitive_cube_add, wall, size=1, location=(-7, 10, 3)).scale = (0.3, 24, 6)
 wood = mat((0.35, 0.18, 0.08), 6.0)
-for i in range(3):  # mesas con patas finas
+for i in range(3):  # tables with thin legs
     x, y = (-3.5, 1.5, 4.5)[i], (7, 10, 15)[i]
     add(P.primitive_cube_add, wood, size=1, location=(x, y, 0.75)).scale = (1.8, 1, 0.06)
     for sx in (-0.8, 0.8):

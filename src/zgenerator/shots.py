@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Hector Capossiello
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Detección de cortes: cada plano se procesa y normaliza por separado."""
+"""Cut detection: each shot is processed and normalized separately."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import numpy as np
 
 
 def _distance(a: np.ndarray, b: np.ndarray) -> float:
-    """0 = iguales. Combina diferencia de layout y de histograma."""
+    """0 = identical. Combines layout and histogram difference."""
     layout = float(np.abs(a.astype(np.float32) - b).mean() / 255.0)
     hist = 0.0
     for c in range(3):
@@ -20,7 +20,7 @@ def _distance(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def find_cuts(rgb, threshold: float = 0.2) -> list[int]:
-    """Índices donde empieza un plano nuevo (sin incluir el 0)."""
+    """Indices where a new shot starts (excluding 0)."""
     n = len(rgb)
     small = [cv2.resize(np.asarray(f), (64, 36), interpolation=cv2.INTER_AREA) for f in rgb]
     d = np.array([0.0] + [_distance(small[i - 1], small[i]) for i in range(1, n)])
@@ -29,8 +29,8 @@ def find_cuts(rgb, threshold: float = 0.2) -> list[int]:
         around = np.concatenate([d[max(1, i - 3) : i], d[i + 1 : i + 4]])
         base = float(np.median(around)) if len(around) else 0.0
         if d[i] < threshold or d[i] < 3.0 * base:
-            continue  # sin salto, o movimiento rápido sostenido
-        # Un flash vuelve a la imagen anterior; un corte no.
+            continue  # no jump, or sustained fast motion
+        # A flash returns to the previous image; a cut does not.
         before, after = small[max(0, i - 2)], small[min(n - 1, i + 1)]
         before2, after2 = small[i - 1], small[min(n - 1, i + 2)]
         if min(_distance(before, after), _distance(before2, after2)) < 0.5 * d[i]:
