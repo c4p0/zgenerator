@@ -1,6 +1,6 @@
 [project]
 name = "zgenerator"
-version = "0.4.4"
+version = "0.4.5"
 description = "Generates a Z channel (float EXR) from an image sequence or a video"
 requires-python = ">=3.12,<3.13"
 readme = "README.md"

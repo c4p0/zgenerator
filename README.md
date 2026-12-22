@@ -11,13 +11,14 @@ Linux and an NVIDIA GPU with 6 GB of free VRAM (recommended).
 Download the `.deb` from [Releases](https://github.com/c4p0/zgenerator/releases) and install it:
 
 ```bash
-sudo apt install ./zgenerator_0.4.4_amd64.deb
+sudo apt install ./zgenerator_0.4.5_amd64.deb
 zgen-setup
 ```
 
 `zgen-setup` downloads PyTorch, CUDA and other libraries for your user, in
 `~/.local/share/zgenerator`: about 4 GB to download and 8 GB on disk. It runs by itself the first
-time you open the app. The commands are `zgen`, `zgen-gui` and `zgen-view`, without `uv run`.
+time you open the app. Packages already in your [uv](https://docs.astral.sh/uv/) cache are reused.
+Your system's CUDA is not used or changed: PyTorch needs its own exact versions. The commands are `zgen`, `zgen-gui` and `zgen-view`, without `uv run`.
 
 To uninstall: `zgen-setup --remove`, then `sudo apt remove zgenerator`.
 
