@@ -4,7 +4,26 @@ Generates a Z channel (32-bit float EXR, channel `Z`) from a video or an image s
 
 ## Installation
 
-Linux, an NVIDIA GPU with 6 GB of free VRAM (recommended), [uv](https://docs.astral.sh/uv/) and ffmpeg.
+Linux and an NVIDIA GPU with 6 GB of free VRAM (recommended).
+
+### Debian package
+
+Download the `.deb` from [Releases](https://github.com/c4p0/zgenerator/releases) and install it:
+
+```bash
+sudo apt install ./zgenerator_0.4.4_amd64.deb
+zgen-setup
+```
+
+`zgen-setup` downloads PyTorch, CUDA and other libraries for your user, in
+`~/.local/share/zgenerator`: about 4 GB to download and 8 GB on disk. It runs by itself the first
+time you open the app. The commands are `zgen`, `zgen-gui` and `zgen-view`, without `uv run`.
+
+To uninstall: `zgen-setup --remove`, then `sudo apt remove zgenerator`.
+
+### From source
+
+Requires [uv](https://docs.astral.sh/uv/) and ffmpeg.
 
 ```bash
 git clone https://github.com/c4p0/zgenerator.git
@@ -90,7 +109,7 @@ existing `Z`, are not supported.
 Add this to `~/.nuke/init.py` and restart Nuke:
 
 ```python
-nuke.pluginAddPath("/path/to/zgenerator/nuke")
+nuke.pluginAddPath("/path/to/zgenerator/nuke")  # .deb: "/usr/lib/zgenerator/nuke"
 ```
 
 1. Select the plate's Read and create the node: Tab > `ZGen` (Nodes > zgenerator menu).
@@ -137,6 +156,10 @@ uv run pytest                                               # no GPU
 blender -b --factory-startup -P tests/blender/make_gt.py -- /tmp/gt 48
 uv run python tests/blender/evaluate.py /tmp/gt             # error against true Z, with GPU
 ```
+
+## Building the .deb
+
+`packaging/deb/build.sh` packages the last commit into `dist/`.
 
 ## License
 

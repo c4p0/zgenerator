@@ -15,6 +15,8 @@ import nuke
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ZGEN = os.environ.get("ZGEN_BIN") or os.path.join(ROOT, ".venv", "bin", "zgen")
+if ROOT == "/usr/lib/zgenerator":  # installed from the .deb
+    ZGEN = os.environ.get("ZGEN_BIN") or "/usr/bin/zgen"
 MOVIES = (".mov", ".mp4", ".mkv", ".avi", ".mxf", ".webm", ".m4v", ".mpg", ".mpeg", ".ts")
 
 # Names from Nuke's own color management -> zgen names (OCIO studio config).
@@ -221,6 +223,8 @@ def _resolve_colorspace(name):
         res = subprocess.run(
             [ZGEN, "--list-colorspaces"], capture_output=True, text=True, env=_environment()
         )
+        if res.returncode:
+            raise ZGenError(res.stderr[-500:].strip())
         _known_spaces = set(res.stdout.splitlines())
     if name in _known_spaces:
         return name

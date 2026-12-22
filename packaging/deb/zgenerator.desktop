@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=zgenerator
+GenericName=Z channel generator
+Comment=Generate a Z channel from a video or an image sequence
+Exec=zgen-gui %f
+Icon=zgenerator
+Terminal=false
+Categories=AudioVideo;Video;Graphics;
+Keywords=depth;z;exr;vfx;compositing;nuke;
+MimeType=video/quicktime;video/mp4;video/x-matroska;application/mxf;image/x-exr;

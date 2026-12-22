@@ -1,0 +1,20 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: zgenerator
+Source: https://github.com/c4p0/zgenerator
+
+Files: *
+Copyright: 2026 Hector Capossiello
+License: AGPL-3.0-only
+ The full text is in /usr/lib/zgenerator/LICENSE
+
+Files: usr/lib/zgenerator/src/zgenerator/vendor/*
+Copyright: The Video Depth Anything and Depth Anything 3 authors
+License: Apache-2.0
+ On Debian systems the full text is in /usr/share/common-licenses/Apache-2.0
+Comment: See README.md in that folder for the origin and the changes made.
+
+Files: usr/lib/zgenerator/bin/uv
+Copyright: Astral Software Inc.
+License: Apache-2.0 or MIT
+ Unmodified binary from https://github.com/astral-sh/uv
+ On Debian systems the text of Apache-2.0 is in /usr/share/common-licenses/Apache-2.0
