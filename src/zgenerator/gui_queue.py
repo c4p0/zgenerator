@@ -381,6 +381,7 @@ class QueuePanel(QWidget):
         self.proc = None
         self.start_btn.setEnabled(True)
         self.refresh()
+        self.poller.do(lambda q: None)  # read the queue again now
 
     def close_all(self) -> None:
         proc, self.proc = self.proc, None
