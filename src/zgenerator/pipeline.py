@@ -21,10 +21,11 @@ import torch.nn.functional as F
 from tqdm import tqdm
 
 from . import __version__, models, refine, shots
-from .media import VIDEO_EXT, Clip, Matte, MediaError, frame_path, prefetch, split_pattern
+from .media import Clip, Matte, MediaError, frame_path, prefetch, split_pattern
 
 KEY_ATTR = "zgen:key"
 HALF_MAX = 65504.0
+PREVIEW_EXT = {".mp4", ".mov", ".mkv", ".m4v"}  # the ones that take H.264
 LOSSY = ("dwa", "b44", "pxr24")
 
 
@@ -302,7 +303,7 @@ def run(clip: Clip, cfg: Settings, log=print) -> None:
     if inputs & {p.resolve() for p in outputs}:
         raise MediaError("The output would overwrite the input footage")
     if cfg.preview:
-        if cfg.preview.suffix.lower() not in VIDEO_EXT:
+        if cfg.preview.suffix.lower() not in PREVIEW_EXT:
             raise MediaError("--preview must be a video, e.g. out/shot.mp4")
         if cfg.preview.resolve() in inputs:
             raise MediaError("--preview would overwrite the input footage")

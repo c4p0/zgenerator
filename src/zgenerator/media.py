@@ -456,8 +456,8 @@ def _resolve_colorspace(requested: str, ext: str, spec: oiio.ImageSpec | None) -
         if chroma and abs(chroma[0] - 0.713) < 0.002:
             return "ACEScg"
         return "linear"
-    if requested in ("srgb", "linear"):
-        return requested
+    if requested.lower() in ("srgb", "linear"):
+        return requested.lower()
     if requested.lower() == "acescg":
         return "ACEScg"
     names = oiio.ColorConfig(_ocio_config()).getColorSpaceNames()

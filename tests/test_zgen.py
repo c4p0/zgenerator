@@ -827,3 +827,8 @@ def test_mxf_ranges(tmp_path, rate):
     assert clip.seekable
     for i in (1, 2, 7, 20):
         assert np.array_equal(next(clip.subset([i, i + 1]).read())[::8, ::8], frames[i])
+
+
+def test_preview_format_is_checked_before_working(seq, tmp_path, capsys):
+    assert run(seq, tmp_path / "o/z.####.exr", "--preview", str(tmp_path / "p.webm")) == 1
+    assert "--preview" in capsys.readouterr().err and not (tmp_path / "o").exists()
