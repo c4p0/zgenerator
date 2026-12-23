@@ -24,7 +24,8 @@ import OpenImageIO as oiio
 import torch
 import torch.nn.functional as F
 
-from .names import IMAGE_EXT, VIDEO_EXT, split_pattern
+from .names import IMAGE_EXT, VIDEO_EXT, split_pattern, swap_start
+from .system import APART, QUIET
 
 LINEAR_EXT = {".exr"}
 # One packet = one frame: can be counted without decoding, and any frame can be seeked directly.
@@ -34,7 +35,8 @@ INTRA_CODECS = {"prores", "dnxhd", "cfhd", "mjpeg", "jpeg2000", "v210", "rawvide
 @functools.lru_cache(1)
 def _every_frame() -> tuple[str, str]:
     """ffmpeg option that neither drops nor repeats frames. Before 5.1 it had another name."""
-    text = subprocess.run(["ffmpeg", "-hide_banner", "-h", "long"], capture_output=True, text=True).stdout
+    cmd = ["ffmpeg", "-hide_banner", "-h", "long"]
+    text = subprocess.run(cmd, capture_output=True, text=True, errors="replace", **QUIET).stdout
     return ("-fps_mode" if "-fps_mode" in text else "-vsync", "passthrough")
 
 
@@ -195,7 +197,7 @@ class Clip:
         # Own session: Ctrl+C must reach zgen, not kill ffmpeg on its own.
         errors = tempfile.TemporaryFile()
         proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=errors, bufsize=size, start_new_session=True
+            cmd, stdout=subprocess.PIPE, stderr=errors, bufsize=size, **APART
         )
         assert proc.stdout
         try:
@@ -452,11 +454,7 @@ def _identity(path: Path) -> tuple[str, int, int]:
     network disks do not keep the nanoseconds.
     """
     name, info = os.path.abspath(path), path.stat()
-    for here, there in ALIASES:
-        if name.startswith(here.rstrip("/") + "/"):
-            name = there.rstrip("/") + name[len(here.rstrip("/")) :]
-            break
-    return name, info.st_size, info.st_mtime_ns // 1000
+    return swap_start(name, ALIASES), info.st_size, info.st_mtime_ns // 1000
 
 
 def _ocio_config() -> str:
@@ -577,7 +575,7 @@ def _open_video(path: Path, start_frame: int, limit: int | None = None) -> Clip:
         raise MediaError(f"Not installed: {', '.join(missing)}")
     # All the fields: ffprobe 4 does not know the name of the section that holds the rotation.
     cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-of", "json", "-show_streams", str(path)]
-    res = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+    res = subprocess.run(cmd, capture_output=True, text=True, errors="replace", **QUIET)
     streams = json.loads(res.stdout or "{}").get("streams") if res.returncode == 0 else None
     if not streams:
         raise MediaError(f"ffprobe found no video in {path}: {res.stderr.strip()}")
@@ -617,6 +615,6 @@ def _count_frames(path: Path, limit: int | None = None) -> int:
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-map", "0:v:0"]
     cmd += ["-frames:v", str(limit)] if limit else []
     cmd += [*_every_frame(), "-progress", "-", "-f", "null", "-"]
-    out = subprocess.run(cmd, capture_output=True, text=True).stdout
+    out = subprocess.run(cmd, capture_output=True, text=True, **QUIET).stdout
     counts = re.findall(r"^frame=\s*(\d+)", out, flags=re.M)
     return int(counts[-1]) if counts else 0

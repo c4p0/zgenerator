@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, windows-macos]
   pull_request:
   workflow_dispatch:
 
@@ -32,6 +32,29 @@ jobs:
       - run: pipx install uv==0.12.15
       - run: uv sync --locked
       - run: uv run --no-sync pytest -q
+
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ["windows-2025", "macos-15"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: "0" # as in the computer of a user
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        run: choco install ffmpeg -y --no-progress
+      - name: Install ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        run: brew install ffmpeg
+      - run: pipx install uv==0.12.15
+      - run: uv sync --locked
+      - run: uv run --no-sync pytest -q -ra
 
   package:
     runs-on: ubuntu-24.04

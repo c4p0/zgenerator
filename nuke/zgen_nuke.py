@@ -6,6 +6,7 @@ Installation, in ~/.nuke/init.py:
     nuke.pluginAddPath("/path/to/zgenerator/nuke")
 """
 
+import importlib.util
 import os
 import re
 import subprocess
@@ -14,10 +15,17 @@ import threading
 import nuke
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ZGEN = os.environ.get("ZGEN_BIN") or os.path.join(ROOT, ".venv", "bin", "zgen")
+_spec = importlib.util.spec_from_file_location(
+    "zgen_system", os.path.join(ROOT, "src", "zgenerator", "system.py")
+)
+system = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(system)
+ZGEN = os.environ.get("ZGEN_BIN") or os.path.join(
+    ROOT, ".venv", *(("Scripts", "zgen.exe") if system.WINDOWS else ("bin", "zgen"))
+)
 if ROOT == "/usr/lib/zgenerator":  # installed from the .deb
     ZGEN = os.environ.get("ZGEN_BIN") or "/usr/bin/zgen"
-ZGEN_QUEUE = os.path.join(os.path.dirname(ZGEN), "zgen-queue")
+ZGEN_QUEUE = os.path.join(os.path.dirname(ZGEN), "zgen-queue" + os.path.splitext(ZGEN)[1])
 MOVIES = (".mov", ".mp4", ".mkv", ".avi", ".mxf", ".webm", ".m4v", ".mpg", ".mpeg", ".ts")
 
 # Names from Nuke's own color management -> zgen names (OCIO studio config).
@@ -243,6 +251,7 @@ def _environment():
     env = dict(os.environ)
     for name in ("LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONHOME", "PYTHONPATH"):
         env.pop(name, None)
+    env["PYTHONIOENCODING"] = "utf-8"
     return env
 
 
@@ -255,7 +264,7 @@ def _resolve_colorspace(name):
         return mapped
     if _known_spaces is None:
         res = subprocess.run(
-            [ZGEN, "--list-colorspaces"], capture_output=True, text=True, env=_environment()
+            [ZGEN, "--list-colorspaces"], capture_output=True, text=True, env=_environment(), **system.QUIET
         )
         if res.returncode:
             raise ZGenError(res.stderr[-500:].strip())
@@ -271,13 +280,14 @@ def _resolve_colorspace(name):
 def _execute(args, info, progress=None):
     """Runs zgen. progress(percent, text) returns False to cancel."""
     cmd = [ZGEN, *args, "--colorspace", _resolve_colorspace(info["colorspace"])]
+    stopper = system.Stopper()
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        env=_environment(),
-        start_new_session=True,
+        env={**_environment(), **stopper.env},
+        **system.APART,
     )
     # Cancellation is watched separately: zgen can go seconds without printing anything.
     done, cancelled, state = threading.Event(), threading.Event(), [0, "Loading"]
@@ -286,7 +296,7 @@ def _execute(args, info, progress=None):
         while not done.wait(0.2):
             if progress and not progress(*state):
                 cancelled.set()
-                proc.terminate()
+                stopper.ask(proc.terminate)
                 return
 
     watcher = threading.Thread(target=watch, daemon=True)

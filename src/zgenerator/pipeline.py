@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-import fcntl
+import contextlib
 import hashlib
 import json
 import os
@@ -20,7 +20,7 @@ import torch
 import torch.nn.functional as F
 from tqdm import tqdm
 
-from . import __version__, models, refine, shots
+from . import __version__, models, refine, shots, system
 from .media import Clip, Matte, MediaError, frame_path, prefetch
 from .names import Reference, split_pattern
 
@@ -75,11 +75,11 @@ class Cache:
         while True:
             self.dir.mkdir(parents=True, exist_ok=True)
             try:
-                self.lock = open(self.dir / "lock", "w")
+                self.lock = open(self.dir / "lock", "a")
             except FileNotFoundError:
                 continue  # another process has just finished and removed the folder
             try:
-                fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                system.lock(self.lock)
             except OSError as e:
                 self.lock.close()
                 raise MediaError("Another zgen is already processing this footage to that output") from e
@@ -114,8 +114,7 @@ class Cache:
             return np.lib.format.open_memmap(path, mode="r+")
         array = np.lib.format.open_memmap(path, mode="w+", dtype=dtype, shape=shape)
         # Real allocation: if it does not fit it fails here, not with a SIGBUS halfway through.
-        with open(path, "r+b") as f:
-            os.posix_fallocate(f.fileno(), 0, path.stat().st_size)
+        system.allocate(path)
         return array
 
     def save(self, **values) -> None:
@@ -124,15 +123,18 @@ class Cache:
         self.state.update(values)
         tmp = self.state_file.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.state))
-        tmp.replace(self.state_file)
+        system.replace(tmp, self.state_file)
 
     def close(self) -> None:
         self.lock.close()
 
     def remove(self) -> None:
         del self.rgb, self.disp
+        if system.WINDOWS:
+            self.lock.close()  # an open file cannot be deleted
         for name in ("rgb.npy", "disp.npy", "state.json", "lock"):
-            (self.dir / name).unlink(missing_ok=True)
+            with contextlib.suppress(PermissionError):  # Windows: another zgen has just taken the folder
+                (self.dir / name).unlink(missing_ok=True)
         for d in (self.dir, self.dir.parent):
             try:
                 d.rmdir()
@@ -191,7 +193,7 @@ def _save(path: Path, spec: oiio.ImageSpec, pixels: np.ndarray, attrs: dict) -> 
         err = out.geterror() if out else oiio.geterror()
         tmp.unlink(missing_ok=True)
         raise RuntimeError(f"Could not write {path}: {err}")
-    os.replace(tmp, path)  # atomic: never leaves a partial EXR under the final name
+    system.replace(tmp, path)  # atomic: never leaves a partial EXR under the final name
 
 
 def _write_combined(
@@ -616,7 +618,7 @@ def _preview(clip: Clip, cache: Cache, ranges, path: Path) -> None:
     # Written separately: if interrupted, no partial video is left under the final name.
     tmp = path.with_name(f".{path.stem}.tmp{path.suffix}")
     cmd += ["-pix_fmt", "yuv420p", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", str(tmp.absolute())]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, start_new_session=True)
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, **system.APART)
     try:
         for a, b in ranges:
             lo = min(float(cache.disp[i].min()) for i in range(a, b))
@@ -636,7 +638,7 @@ def _preview(clip: Clip, cache: Cache, ranges, path: Path) -> None:
     if proc.wait() != 0:
         tmp.unlink(missing_ok=True)
         raise RuntimeError(f"ffmpeg could not write {path}")
-    os.replace(tmp, path)
+    system.replace(tmp, path)
 
 
 def have_tools() -> list[str]:

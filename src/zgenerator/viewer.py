@@ -15,6 +15,7 @@ import numpy as np
 import OpenImageIO as oiio
 from tqdm import tqdm
 
+from . import system
 from .media import MediaError, open_clip
 
 PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><title>zgen</title><link rel="icon" href="data:,"><style>
@@ -136,6 +137,7 @@ def make_server(frames, rgb, zpng, fps, port: int = 0) -> ThreadingHTTPServer:
 
 
 def main(argv: list[str] | None = None) -> int:
+    system.console()
     p = argparse.ArgumentParser(prog="zgen-view", description="Compares RGB and Z with a wipe.")
     p.add_argument("source", help="the same video or sequence that was processed")
     p.add_argument("z", help="zgen EXR pattern, e.g. out/shot.####.exr")

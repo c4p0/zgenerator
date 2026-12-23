@@ -23,6 +23,32 @@ class Reference:
     meters: float
 
 
+def _from_windows(path: str) -> bool:
+    return re.match(r"[A-Za-z]:[\\/]|\\\\", path) is not None
+
+
+def is_absolute(path: str) -> bool:
+    """In any system: the queue may be shared by computers with different ones."""
+    return path.startswith("/") or _from_windows(path)
+
+
+def swap_start(path: str, pairs: list[tuple[str, str]]) -> str:
+    """Replaces the start of a path with the first (from, to) that fits. Between systems, also the bars."""
+    for a, b in pairs:
+        windows = _from_windows(a)
+        start = a.rstrip("\\/" if windows else "/")
+        head, rest = path[: len(start)], path[len(start) :]
+        if windows:  # it does not tell capitals apart, and takes both bars
+            start, head, rest = (t.replace("\\", "/") for t in (start, head, rest))
+            start, head = start.lower(), head.lower()
+        if head != start or not (rest == "" or rest.startswith("/")):
+            continue
+        if _from_windows(b):
+            rest = rest.replace("/", "\\")
+        return b.rstrip("\\/" if _from_windows(b) else "/") + rest if rest else b
+    return path
+
+
 def split_pattern(name: str) -> tuple[str, int, str] | None:
     """Splits 'shot.####.exr' or 'shot.%04d.exr' into (prefix, padding, suffix)."""
     # The last group: a folder or a shot name may also contain one, e.g. take#2.####.exr

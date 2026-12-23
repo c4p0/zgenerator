@@ -11,6 +11,7 @@ import signal
 import sys
 from pathlib import Path
 
+from . import system
 from .names import VIDEO_EXT
 
 
@@ -147,6 +148,7 @@ def check(parser: argparse.ArgumentParser, a: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    system.console()
     parser = build_parser()
     a = parser.parse_args(argv)
     check(parser, a)
@@ -157,6 +159,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         # Cancelling from Nuke (SIGTERM) equals Ctrl+C: it closes cleanly and can be resumed.
         signal.signal(signal.SIGTERM, signal.default_int_handler)
+        system.listen()
         missing = have_tools()
         if missing and (a.preview or Path(a.input).suffix.lower() in VIDEO_EXT):
             raise MediaError(f"Not installed: {', '.join(missing)}")

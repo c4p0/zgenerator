@@ -19,7 +19,7 @@ from zgenerator import cli
 
 ROOT = Path(__file__).parents[1]
 CXX = shutil.which(os.environ.get("CXX", "g++"))
-pytestmark = pytest.mark.skipif(not CXX, reason="needs g++")
+pytestmark = pytest.mark.skipif(not CXX or sys.platform != "linux", reason="needs g++ in Linux")
 
 
 @pytest.fixture(scope="session")

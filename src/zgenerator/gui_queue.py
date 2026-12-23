@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from . import jobs
+from . import jobs, system
 from .i18n import tr, tr_error
 from .names import IMAGE_EXT, VIDEO_EXT, as_sequence, discover
 
@@ -201,8 +201,7 @@ class QueuePanel(QWidget):
 
     @staticmethod
     def private() -> Path:
-        data = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
-        return Path(data) / "zgenerator/queue"
+        return system.data_folder() / "queue"
 
     def selected(self) -> list[jobs.Job]:
         rows = {i.row() for i in self.table.selectedIndexes()}
@@ -351,7 +350,9 @@ class QueuePanel(QWidget):
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONUNBUFFERED", "1")
         env.insert("PYTHONIOENCODING", "utf-8")
-        env.insert("ZGEN_PARENT", str(os.getpid()))
+        self.stopper = system.Stopper()
+        for name, value in {"ZGEN_PARENT": str(os.getpid()), **self.stopper.env}.items():
+            env.insert(name, value)
         proc.setProcessEnvironment(env)
         proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         proc.readyReadStandardOutput.connect(self._output)
@@ -366,7 +367,7 @@ class QueuePanel(QWidget):
         """Only on this computer. The shot goes back to the queue and is resumed later."""
         if self.proc:
             self.start_btn.setEnabled(False)
-            self.proc.terminate()
+            self.stopper.ask(self.proc.terminate)
 
     def _output(self) -> None:
         if self.proc:
@@ -386,7 +387,7 @@ class QueuePanel(QWidget):
     def close_all(self) -> None:
         proc, self.proc = self.proc, None
         if proc:
-            proc.terminate()
+            self.stopper.ask(proc.terminate)
             if not proc.waitForFinished(20_000):
                 proc.kill()
                 proc.waitForFinished(2000)

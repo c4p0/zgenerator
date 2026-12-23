@@ -21,8 +21,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import ctypes
-import fcntl
 import json
 import os
 import queue
@@ -39,8 +37,8 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import __version__
-from .names import discover, outputs_for, split_pattern
+from . import __version__, system
+from .names import discover, is_absolute, outputs_for, split_pattern, swap_start
 
 BEAT = 2.0  # seconds between signs of life
 STALE = 60.0  # seconds without them before taking a shot from another computer
@@ -63,7 +61,7 @@ def _write(path: Path, data: dict) -> None:
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}")
     try:
         tmp.write_text(json.dumps(data))
-        os.replace(tmp, path)
+        system.replace(tmp, path)
     except OSError:
         tmp.unlink(missing_ok=True)
         raise
@@ -71,14 +69,14 @@ def _write(path: Path, data: dict) -> None:
 
 def _read(path: Path) -> dict:
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(system.read_text(path))
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
 
 
 def _config_file() -> Path:
-    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "zgenerator/queue.json"
+    return system.config_folder() / "queue.json"
 
 
 def default_folder() -> Path:
@@ -86,8 +84,7 @@ def default_folder() -> Path:
     chosen = os.environ.get("ZGEN_QUEUE") or _read(_config_file()).get("folder")
     if isinstance(chosen, str) and chosen:
         return Path(chosen).expanduser().absolute()
-    data = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
-    return Path(data) / "zgenerator/queue"
+    return system.data_folder() / "queue"
 
 
 def choose_folder(folder: Path | None) -> None:
@@ -151,18 +148,14 @@ def absolute(args: list[str]) -> list[str]:
 
 def _map_paths(args: list[str], pairs: list[tuple[str, str]]) -> list[str]:
     """Replaces the start of the paths, for computers that mount the disks elsewhere."""
-
-    def swap(path):
-        for a, b in pairs:
-            if path == a or path.startswith(a.rstrip("/") + "/"):
-                return b.rstrip("/") + path[len(a.rstrip("/")) :]
-        return path
-
     out = []
     for arg in args:
         name, eq, value = arg.partition("=")
         path = name in ("--output", "--matte", "--preview") and eq
-        out.append(f"{name}={swap(value)}" if path else swap(arg) if arg.startswith("/") else arg)
+        if path:
+            out.append(f"{name}={swap_start(value, pairs)}")
+        else:
+            out.append(swap_start(arg, pairs) if is_absolute(arg) else arg)
     return out
 
 
@@ -170,7 +163,8 @@ def _targets(args: list[str]) -> tuple:
     a = parse(args)
     parts = split_pattern(a.output.name)
     where = (str(a.output.parent), parts[0], parts[2]) if parts else (str(a.output),)
-    return where, a.frames, str(a.preview) if a.preview else None
+    where = tuple(map(os.path.normcase, where))  # Windows: capitals make no difference
+    return where, a.frames, os.path.normcase(a.preview) if a.preview else None
 
 
 def _clash(a: tuple, b: tuple) -> bool:
@@ -299,10 +293,17 @@ class Queue:
                 break
             except FileExistsError:
                 pass
+            except PermissionError:  # Windows, while its owner deletes it
+                if not system.WINDOWS or time.monotonic() - since > LOCK_STALE:
+                    raise
             try:
                 now = (lock.stat().st_ino, lock.stat().st_mtime_ns)
             except FileNotFoundError:
                 continue
+            except PermissionError:
+                if not system.WINDOWS:
+                    raise
+                now = seen
             if now != seen:
                 seen, since = now, time.monotonic()
             elif time.monotonic() - since > LOCK_STALE:  # its owner died
@@ -399,7 +400,7 @@ class Queue:
             raise QueueError(f"{j.name} is running: cancel it first")
         trash = self.dir / f".removed-{uuid.uuid4().hex}"
         try:
-            os.rename(self.dir / j.id, trash)  # at once: nobody sees it half deleted
+            system.rename(self.dir / j.id, trash)  # at once: nobody sees it half deleted
         except FileNotFoundError:
             return
         shutil.rmtree(trash, ignore_errors=True)
@@ -445,30 +446,14 @@ class Queue:
 # --- Who is alive -----------------------------------------------------------------------------
 
 
-def _first_line(path: str) -> str:
-    try:
-        with open(path) as f:
-            return f.readline().strip()
-    except OSError:
-        return ""
-
-
-def _started(pid: int) -> str:
-    try:
-        with open(f"/proc/{pid}/stat") as f:
-            return f.read().rpartition(")")[2].split()[19]
-    except (OSError, IndexError):
-        return ""
-
-
 def identity() -> dict:
     return {
         "host": os.environ.get("ZGEN_HOST") or socket.gethostname(),
-        "machine": os.environ.get("ZGEN_HOST") or _first_line("/etc/machine-id"),
-        "boot": _first_line("/proc/sys/kernel/random/boot_id"),
-        "space": os.readlink("/proc/self/ns/pid") if os.path.exists("/proc/self/ns/pid") else "",
+        "machine": os.environ.get("ZGEN_HOST") or system.machine(),
+        "boot": system.boot(),
+        "space": system.space(),
         "pid": os.getpid(),
-        "started": _started(os.getpid()),
+        "started": system.started(os.getpid()),
     }
 
 
@@ -485,7 +470,7 @@ class Watch:
             if b.get("boot") != me["boot"]:
                 return True  # restarted since then
             if b.get("space") == me["space"] and isinstance(b.get("pid"), int):
-                return _started(b["pid"]) != b.get("started")
+                return system.started(b["pid"]) != b.get("started")
         key, mark = f"{j.id}/{j.attempt}", b.get("count")
         now = time.monotonic()
         if key not in self.seen or self.seen[key][0] != mark:
@@ -503,7 +488,7 @@ def gpus() -> list[str]:
         return [v.strip() for v in visible.split(",") if v.strip()]
     try:
         cmd = ["nvidia-smi", "--query-gpu=index", "--format=csv,noheader"]
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=20, **system.QUIET)
     except (OSError, subprocess.TimeoutExpired):
         return []
     return [v.strip() for v in out.stdout.splitlines() if v.strip().isdecimal()]
@@ -528,9 +513,11 @@ class Worker(threading.Thread):
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8:replace"}
         if self.gpu and self.gpu != "cpu":
             env |= {"CUDA_VISIBLE_DEVICES": self.gpu, "CUDA_DEVICE_ORDER": "PCI_BUS_ID"}
+        self.stopper = system.Stopper()
+        env |= {"ZGEN_PARENT": str(os.getpid()), **self.stopper.env}
         self.proc = subprocess.Popen(
             SERVE, stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, start_new_session=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, **system.APART,
         )
         self.lines = queue.Queue()
         threading.Thread(target=self._reader, args=(self.proc, self.lines), daemon=True).start()
@@ -550,13 +537,16 @@ class Worker(threading.Thread):
         if proc is None:
             return
         if proc.poll() is None:
-            proc.terminate()
+            self.stopper.ask(proc.terminate)
+            with contextlib.suppress(OSError):
+                proc.stdin.close()  # in Windows, waiting for a shot is only interrupted by this
             try:
                 proc.wait(15)
             except subprocess.TimeoutExpired:
                 proc.kill()
         proc.wait()
-        proc.stdin.close()
+        with contextlib.suppress(OSError):
+            proc.stdin.close()
 
     # Shots
 
@@ -593,9 +583,10 @@ class Worker(threading.Thread):
         """Two queues on this computer must not use the same GPU at once."""
         folder = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir())
         name = re.sub(r"\W", "_", self.gpu or "default")
-        f = open(folder / f"zgenerator-{os.getuid()}-{name}.lock", "w")
+        user = os.getuid() if hasattr(os, "getuid") else "user"  # in Windows the folder is of each user
+        f = open(folder / f"zgenerator-{user}-{name}.lock", "a")
         try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            system.lock(f)
             return f
         except OSError:
             f.close()
@@ -734,7 +725,8 @@ class Runner:
             if result["status"] in self.counts:
                 self.counts[result["status"]] += 1
             # A full disk would make every remaining shot fail, one after another.
-            if "No space left" in result.get("error", "") or "Not enough disk" in result.get("error", ""):
+            full = ("No space left", "Not enough disk", "not enough space on the disk")
+            if any(text in result.get("error", "") for text in full):
                 self.queue.pause(True)
                 self.log("The disk is full: queue paused. Free some space, then resume and retry")
 
@@ -878,11 +870,13 @@ def _show(q: Queue) -> None:
 
 
 def _maps(pairs: list[str]) -> list[tuple[str, str]]:
-    pairs = pairs or [p for p in os.environ.get("ZGEN_QUEUE_MAP", "").split(":") if p]
+    pairs = pairs or [
+        p for p in re.split(r";|(?<![=;:][A-Za-z])(?<!^[A-Za-z]):", os.environ.get("ZGEN_QUEUE_MAP", "")) if p
+    ]
     out = []
     for pair in pairs:
         a, eq, b = pair.partition("=")
-        if not (eq and a.startswith("/") and b.startswith("/")):
+        if not (eq and is_absolute(a) and is_absolute(b)):
             raise QueueError("--map expects two absolute paths: /from=/to")
         out.append((a, b))
     return out
@@ -898,13 +892,13 @@ def _run(q: Queue, a) -> int:
         known = gpus()
         if not devices or (known and set(devices) - set(known)):
             raise QueueError(f"--gpus: this computer has {', '.join(known) or 'none'}")
-    if os.environ.get("ZGEN_PARENT"):  # opened by the interface: end with it, even if it is killed
-        ctypes.CDLL(None).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
-        if str(os.getppid()) != os.environ["ZGEN_PARENT"]:
-            return 1
+    # Opened by the interface: end with it, even if it is killed.
+    if os.environ.get("ZGEN_PARENT") and not system.end_with_parent():
+        return 1
     runner = Runner(q, devices, a.watch, _maps(a.map), lambda t: print(t, flush=True), a.stale)
     for s in (signal.SIGINT, signal.SIGTERM):
         signal.signal(s, lambda *_: runner.stop.set())
+    system.listen()
     print(f"Processing {q.dir} with {len(devices)} worker(s). Ctrl+C stops, and it can be resumed", flush=True)
     if q.paused:
         print("The queue is paused: 'zgen-queue resume' to continue", flush=True)
@@ -924,6 +918,7 @@ def _chosen(q: Queue, a, flag: bool, states: tuple) -> list[Job]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    system.console()
     own, zgen = _split(sys.argv[1:] if argv is None else argv)
     parser = build_parser()
     a = parser.parse_args(own)

@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from . import __version__
+from . import __version__, system
 from .media import MediaError, _ocio_config, open_clip, open_matte
 from .gui_queue import QueuePanel
 from .i18n import retranslate, set_language, system_language, tr, tr_error
@@ -1406,6 +1406,9 @@ class Window(QMainWindow):
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONUNBUFFERED", "1")
         env.insert("PYTHONIOENCODING", "utf-8")
+        self.stopper = system.Stopper()
+        for name, value in self.stopper.env.items():
+            env.insert(name, value)
         proc.setProcessEnvironment(env)
         proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         proc.readyReadStandardOutput.connect(self._output)
@@ -1430,7 +1433,7 @@ class Window(QMainWindow):
             self.cancelled = True
             self.cancel.setEnabled(False)
             self.bar.setFormat(tr("Cancelling…"))
-            self.proc.terminate()
+            self.stopper.ask(self.proc.terminate)
 
     def _output(self) -> None:
         if not self.proc:
@@ -1485,7 +1488,7 @@ class Window(QMainWindow):
         self.matte_timer.stop()
         if self.proc:
             proc, self.proc = self.proc, None
-            proc.terminate()
+            self.stopper.ask(proc.terminate)
             if not proc.waitForFinished(10_000):
                 proc.kill()
                 proc.waitForFinished(2000)

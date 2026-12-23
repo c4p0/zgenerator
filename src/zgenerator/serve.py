@@ -8,23 +8,24 @@ damaged is carried over to the next shot.
 
 from __future__ import annotations
 
-import ctypes
 import json
 import signal
 import sys
 import traceback
 
-from . import cli
+from . import cli, system
 
 
 def main() -> int:
     # If the queue is killed, this must not go on by itself with a shot that others may take.
-    libc = ctypes.CDLL(None)
-    libc.prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
-    from . import media, pipeline
-
-    pipeline.KEEP = {}
+    if not system.end_with_parent():
+        return 1
     try:
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
+        system.listen()
+        from . import media, pipeline
+
+        pipeline.KEEP = {}
         for line in sys.stdin:
             try:
                 task = json.loads(line)
@@ -36,7 +37,7 @@ def main() -> int:
                 traceback.print_exc()
                 print(f"Error: {type(e).__name__}: {e}", file=sys.stderr)
                 code = 1
-            libc.malloc_trim(0)  # 1 ms; otherwise up to 1.5 GB of RAM stay taken between shots
+            system.free_memory()
             print(f"\n@zgen-end {code}", flush=True)
             if code:
                 return code
