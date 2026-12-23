@@ -37,7 +37,7 @@ Linux y una GPU NVIDIA con 6 GB de VRAM libre (recomendado).
 Descarga el `.deb` desde [Releases](https://github.com/c4p0/zgenerator/releases) e instálalo:
 
 ```bash
-sudo apt install ./zgenerator_0.4.7_amd64.deb
+sudo apt install ./zgenerator_0.4.8_amd64.deb
 zgen-setup
 ```
 
