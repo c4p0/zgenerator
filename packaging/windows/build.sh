@@ -41,7 +41,7 @@ cp packaging/THIRD_PARTY.txt "$APP/"
 cp packaging/windows/zgenerator.ico "$APP/"
 
 cp packaging/windows/zgenerator.ico packaging/windows/launcher.c "$WORK/"
-IFS=. read -r major minor patch _ <<< "${VERSION}.0.0"
+IFS=. read -r major minor patch _ <<< "${VERSION%%[ab]*}"  # Windows only takes numbers: 0.5.0b1 is 0.5.0
 patch=${patch%%[!0-9]*}
 cat > "$WORK/launcher.rc" <<EOF
 1 ICON "zgenerator.ico"

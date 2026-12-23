@@ -32,8 +32,8 @@ body:
   - type: input
     id: system
     attributes:
-      label: Linux distribution, GPU and driver / Distribución, GPU y driver
-      placeholder: Debian 13, RTX 5070, driver 580
+      label: System, GPU and driver / Sistema, GPU y driver
+      placeholder: Debian 13, RTX 5070, driver 580 · Windows 11, RTX 4070 · macOS 15, M3, 16 GB
     validations:
       required: true
   - type: input

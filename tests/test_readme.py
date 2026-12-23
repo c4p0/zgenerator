@@ -42,7 +42,8 @@ def test_links_and_buttons_exist():
                 assert target[1:] in titles
             elif not target.startswith("https://"):
                 assert (ROOT / target).exists(), target
-        assert f"zgenerator_{__version__}_amd64.deb" in text
+        if "b" not in __version__:  # the README keeps pointing to the last final version
+            assert f"zgenerator_{__version__}_amd64.deb" in text
 
 
 def test_queue_commands_are_valid(tmp_path):

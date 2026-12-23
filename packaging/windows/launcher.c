@@ -176,6 +176,11 @@ static int install(void) {
     fwrite(stamp, 1, 64, f);
     fclose(f);
     remove_tree(L"cache");
+    // The first start takes about a minute, while Windows checks the new files: better here than with no window.
+    say(L"Preparing the first start...\n");
+    set(L"PYTHONPYCACHEPREFIX", L"pycache");
+    _snwprintf(command, SIZE - 1, L"\"%ls\\venv\\Scripts\\python.exe\" -c \"import zgenerator.gui\"", data);
+    if (run(command, NULL)) say(L"Warning: zgenerator is installed, but it could not be loaded\n");
     CloseHandle(lock);
     say(L"zgenerator is ready.\n");
     return 0;
@@ -258,6 +263,8 @@ static int launch(void) {
             const wchar_t *files[] = {L"venv", L"python", L"cache", L"pycache"};
             for (int i = 0; i < 4; i++) remove_tree(files[i]);
             join(path, data, L"lock.sha256");
+            DeleteFileW(path);
+            join(path, data, L"gui.log");
             DeleteFileW(path);
             RemoveDirectoryW(data);
             say(L"Removed. The downloaded models and your queue are not touched.\n");
