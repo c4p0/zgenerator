@@ -267,10 +267,34 @@ zgen_natron.add_menu()
 - It processes the file, not the nodes in between.
 - In a proxy, the Z is not averaged: that would invent depths between the subject and the background.
 - `Frame offset` is for hosts whose shots do not start at the file's frame number.
-- In Resolve, it is in Effects > Open FX, as a filter for clips and nodes and as a generator, and in Fusion.
-  With videos, set `Frame offset` to 1, also in trimmed clips: Resolve counts from 0.
-- In Resolve, **Generate Z** shows no progress and cannot be cancelled: the window waits until it ends. For
-  long shots, use **Send to queue**. In the edit and color pages, frames without a Z are black, with no error.
+
+### DaVinci Resolve
+
+Tested in DaVinci Resolve Studio 21 for Linux, with videos. Not tested with image sequences, retimed clips
+or color managed projects.
+
+1. Install the `.deb`, run `zgen-setup` if you have not done it yet, and restart Resolve. If you built the
+   plugin from source, start Resolve from the terminal where you set `OFX_PLUGIN_PATH`.
+2. Add `ZGenOFX`, in the `zgenerator` group:
+   - **Edit:** Effects > Open FX. Drag it from Filters to the clip, or from Generators to the timeline.
+   - **Color:** Effects. Drag it to a node.
+   - **Fusion:** add the tool `ZGenOFX` and connect it to the clip.
+3. In `File`, choose the original video of the clip. The plugin does not take it from the timeline.
+4. Set `Frame offset` to 1, also in trimmed clips: with videos, Resolve counts from 0.
+5. Choose the `Mode`. For a trimmed clip of a long video, enable `Limit range` and enter `From` and `To`, in
+   frames of the video.
+6. Click **Generate Z**. Resolve does not respond until it ends, shows no progress and cannot cancel. For long
+   shots, use **Send to queue**, run `zgen-queue run` in a terminal and, when it ends, click **Reload**.
+7. In `Show`, choose `Z in RGB` to see the Z, or `Source RGB, Z in alpha` to keep the image.
+
+The EXRs are in the `zgen` folder next to the video, or where `Z file` says, for use in other programs.
+
+| Problem | What to check |
+|---|---|
+| `ZGenOFX` is not in the list | `/usr/OFX/Plugins/ZGen.ofx.bundle` exists (from 0.4.7) and Resolve was restarted |
+| The image is black | The Z of that frame does not exist: check `Status`, `Limit range` and `Frame offset`. Edit and Color show no error |
+| The Z is one frame off | `Frame offset` is 1 |
+| It says that the EXRs belong to another run | You changed the settings: enable `Overwrite` or choose another `Z file` |
 
 ## Behavior
 

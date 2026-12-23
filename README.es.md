@@ -268,10 +268,35 @@ zgen_natron.add_menu()
 - Procesa el archivo, no los nodos intermedios.
 - En proxy no se promedia el Z: eso inventaría profundidades entre el sujeto y el fondo.
 - `Frame offset` es para hosts cuyos planos no empiezan en el número de frame del archivo.
-- En Resolve está en Effects > Open FX, como filtro para clips y nodos y como generador, y en Fusion. Con
-  videos, pon `Frame offset` en 1, también en clips recortados: Resolve cuenta desde 0.
-- En Resolve, **Generate Z** no muestra el progreso ni se puede cancelar: la ventana espera a que termine. Para
-  planos largos, usa **Send to queue**. En las páginas Edit y Color, los frames sin Z salen negros, sin error.
+
+### DaVinci Resolve
+
+Probado en DaVinci Resolve Studio 21 para Linux, con videos. Sin probar con secuencias de imágenes, clips con
+cambio de velocidad ni proyectos con gestión de color.
+
+1. Instala el `.deb`, ejecuta `zgen-setup` si aún no lo has hecho y reinicia Resolve. Si compilaste el plugin
+   desde el código fuente, abre Resolve desde la terminal donde definiste `OFX_PLUGIN_PATH`.
+2. Añade `ZGenOFX`, del grupo `zgenerator`:
+   - **Edit:** Effects > Open FX. Arrástralo desde Filters al clip, o desde Generators a la timeline.
+   - **Color:** Effects. Arrástralo a un nodo.
+   - **Fusion:** añade la herramienta `ZGenOFX` y conéctala al clip.
+3. En `File`, elige el video original del clip. El plugin no lo toma de la timeline.
+4. Pon `Frame offset` en 1, también en clips recortados: con videos, Resolve cuenta desde 0.
+5. Elige el modo en `Mode`. Si el clip es un trozo de un video largo, activa `Limit range` y escribe `From` y
+   `To`, en frames del video.
+6. Pulsa **Generate Z**. Resolve no responde hasta que termina, no muestra el progreso y no se puede cancelar.
+   Para planos largos, pulsa **Send to queue**, ejecuta `zgen-queue run` en una terminal y, cuando termine,
+   pulsa **Reload**.
+7. En `Show`, elige `Z in RGB` para ver el Z, o `Source RGB, Z in alpha` para conservar la imagen.
+
+Los EXR quedan en la carpeta `zgen` junto al video, o donde indique `Z file`, para usarlos en otros programas.
+
+| Problema | Qué revisar |
+|---|---|
+| `ZGenOFX` no está en la lista | Que exista `/usr/OFX/Plugins/ZGen.ofx.bundle` (desde la 0.4.7) y que hayas reiniciado Resolve |
+| La imagen sale negra | Falta el Z de ese frame: revisa `Status`, `Limit range` y `Frame offset`. Edit y Color no muestran el error |
+| El Z va desfasado un frame | Que `Frame offset` sea 1 |
+| Dice que los EXR son de otro proceso | Cambiaste los ajustes: activa `Overwrite` o elige otro `Z file` |
 
 ## Comportamiento
 
