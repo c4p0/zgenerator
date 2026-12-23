@@ -28,7 +28,7 @@ jobs:
         timeout-minutes: 5
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
+          sudo apt-get install -y --no-install-recommends ffmpeg g++ zlib1g-dev libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
       - run: pipx install uv==0.12.15
       - run: uv sync --locked
       - run: uv run --no-sync pytest -q
@@ -38,6 +38,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      - name: Install the compiler
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ zlib1g-dev
       - run: packaging/deb/build.sh
       - uses: actions/upload-artifact@v7
         with:
@@ -75,3 +80,4 @@ jobs:
         run: |
           apt-get purge -y zgenerator
           test ! -e /usr/lib/zgenerator
+          test ! -e /usr/OFX/Plugins/ZGen.ofx.bundle

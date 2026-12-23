@@ -7,6 +7,13 @@ set -eux
 mkdir -p "$1"
 cd "$1"
 
+# The OpenFX plugin loads with the libraries of this system, and finds the command.
+plugin=/usr/OFX/Plugins/ZGen.ofx.bundle/Contents/Linux-x86-64/ZGen.ofx
+ldd -r "$plugin" > ldd.txt 2>&1
+if grep -E "not found|undefined" ldd.txt; then exit 1; fi
+test ! -e /usr/OFX/Plugins/ZGen.ofx.bundle/Contents/Resources/zgen_folder
+test -f /usr/lib/zgenerator/natron/zgen_natron.py
+
 # Before the setup it must explain what to do, not break.
 if zgen --help < /dev/null 2> before.txt; then exit 1; fi
 grep -q zgen-setup before.txt

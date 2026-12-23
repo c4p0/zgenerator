@@ -213,6 +213,38 @@ ZGen nodes selected, it sends all of them. The queue is processed from `zgen-gui
 - Nuke's automatic colorspace is ignored. Set it by hand in the Read or in the node.
 - `cuts` is set to `none`: change it to `auto` if the clip contains several shots.
 
+## From Natron and other OpenFX hosts
+
+An OpenFX plugin for Linux, `ZGenOFX`, generates the Z and outputs it as an image. Tested in Natron 2.5
+and 2.6 and in Nuke 17. In Nuke, the node of the previous section fits better. It is not tested in
+Resolve.
+
+The `.deb` installs it in `/usr/OFX/Plugins`. From source, build it (requires g++ and zlib1g-dev) and tell the
+host where it is:
+
+```bash
+ofx/build.sh
+export OFX_PLUGIN_PATH="$HOME/.local/share/zgenerator/OFX"
+```
+
+For the Natron menu, add this to `~/.Natron/initGui.py`:
+
+```python
+import sys
+sys.path.append("/path/to/zgenerator/natron")  # .deb: "/usr/lib/zgenerator/natron"
+import zgen_natron
+zgen_natron.add_menu()
+```
+
+1. In Natron, select the Reads and use the menu zgenerator > **ZGen from the selected Reads**. In other hosts,
+   create the node and choose the video, or one frame of the sequence, in `File`.
+2. Choose the mode and click **Generate Z**, or **Send to queue** and, when it ends, **Reload**.
+3. The node outputs the Z in RGB, or the source's RGB with the Z in alpha (`Show`).
+
+- It processes the file, not the nodes in between.
+- In a proxy, the Z is not averaged: that would invent depths between the subject and the background.
+- `Frame offset` is for hosts whose shots do not start at the file's frame number.
+
 ## Behavior
 
 - Running the same command again resumes. EXRs from another run are not replaced without
@@ -250,7 +282,7 @@ uv run python tests/blender/evaluate.py /tmp/gt             # error against true
 
 ## Building the .deb
 
-`packaging/deb/build.sh` packages the last commit into `dist/`.
+`packaging/deb/build.sh` packages the last commit into `dist/`. It requires g++ and zlib1g-dev.
 
 ## License
 
@@ -258,6 +290,7 @@ Copyright (C) 2026 Hector Capossiello
 
 zgenerator is distributed under the [GNU AGPL v3](LICENSE) (`AGPL-3.0-only`), without warranty.
 
+- `ofx/include` is from [OpenFX](https://github.com/AcademySoftwareFoundation/openfx) and keeps its BSD-3-Clause license.
 - `src/zgenerator/vendor` is third-party code and keeps its Apache-2.0 license.
 - The models, Video Depth Anything Small and DA3METRIC-LARGE, are Apache-2.0. They are not included:
   they are downloaded on first use.

@@ -214,6 +214,37 @@ nodos ZGen seleccionados, los envía todos. La cola se procesa desde `zgen-gui` 
 - El espacio de color automático de Nuke se ignora. Indícalo a mano en el Read o en el nodo.
 - `cuts` está en `none`: cámbialo a `auto` si el clip contiene varios planos.
 
+## Desde Natron y otros hosts OpenFX
+
+Un plugin OpenFX para Linux, `ZGenOFX`, genera el Z y lo entrega como imagen. Probado en Natron 2.5 y
+2.6 y en Nuke 17. En Nuke es más cómodo el nodo de la sección anterior. No está probado en Resolve.
+
+El `.deb` lo instala en `/usr/OFX/Plugins`. Desde el código fuente, compílalo (requiere g++ y zlib1g-dev) e
+indica al host dónde está:
+
+```bash
+ofx/build.sh
+export OFX_PLUGIN_PATH="$HOME/.local/share/zgenerator/OFX"
+```
+
+Para el menú de Natron, añade esto a `~/.Natron/initGui.py`:
+
+```python
+import sys
+sys.path.append("/path/to/zgenerator/natron")  # .deb: "/usr/lib/zgenerator/natron"
+import zgen_natron
+zgen_natron.add_menu()
+```
+
+1. En Natron, selecciona los Read y usa el menú zgenerator > **ZGen from the selected Reads**. En otros
+   hosts, crea el nodo y elige en `File` el video, o un frame de la secuencia.
+2. Elige el modo y pulsa **Generate Z**, o **Send to queue** y, cuando termine, **Reload**.
+3. El nodo entrega el Z en RGB, o el RGB de la fuente con el Z en alfa (`Show`).
+
+- Procesa el archivo, no los nodos intermedios.
+- En proxy no se promedia el Z: eso inventaría profundidades entre el sujeto y el fondo.
+- `Frame offset` es para hosts cuyos planos no empiezan en el número de frame del archivo.
+
 ## Comportamiento
 
 - Al ejecutar de nuevo el mismo comando, continúa. Los EXR de otro proceso no se reemplazan sin
@@ -251,7 +282,7 @@ uv run python tests/blender/evaluate.py /tmp/gt             # error frente al Z 
 
 ## Crear el .deb
 
-`packaging/deb/build.sh` empaqueta el último commit en `dist/`.
+`packaging/deb/build.sh` empaqueta el último commit en `dist/`. Requiere g++ y zlib1g-dev.
 
 ## Licencia
 
@@ -259,6 +290,7 @@ Copyright (C) 2026 Hector Capossiello
 
 zgenerator se distribuye bajo la [GNU AGPL v3](LICENSE) (`AGPL-3.0-only`), sin garantía.
 
+- `ofx/include` es de [OpenFX](https://github.com/AcademySoftwareFoundation/openfx) y conserva su licencia BSD-3-Clause.
 - `src/zgenerator/vendor` es código de terceros y conserva su licencia Apache-2.0.
 - Los modelos, Video Depth Anything Small y DA3METRIC-LARGE, son Apache-2.0. No están incluidos: se
   descargan en el primer uso.

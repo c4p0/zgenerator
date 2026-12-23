@@ -1,0 +1,1 @@
+{ global: OfxGetNumberOfPlugins; OfxGetPlugin; local: *; };
