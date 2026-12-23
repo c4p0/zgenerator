@@ -341,7 +341,7 @@ class DisplayTransform:
     """Converts the image to sRGB [0,1] on the GPU. Only the model sees it; it is not written to the output."""
 
     LUT = 65
-    BAND = {"cuda": 540, "cpu": 45}  # rows per band
+    BAND = {"cuda": 540, "mps": 540, "cpu": 45}  # rows per band
 
     def __init__(self, colorspace: str, exposure: float = 0.0, device: str = "cpu") -> None:
         self.kind, self.gain, self.device = "display", 2.0**exposure, device

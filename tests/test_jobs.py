@@ -13,7 +13,7 @@ import numpy as np
 import OpenImageIO as oiio
 import pytest
 
-from zgenerator import jobs, names
+from zgenerator import jobs, names, system
 
 FAKE = str(Path(__file__).with_name("fake_serve.py"))
 CPU = ["--device", "cpu", "--size", "140"]
@@ -104,8 +104,9 @@ def test_paths_are_stored_absolute(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     args = jobs.absolute(["a b.mov", "-o", "o/z.####.exr", "--matte", "m.#.png", "--matte-offset", "2", "--preview=p.mp4"])
     t = str(tmp_path)
-    assert args == [f"{t}/a b.mov", f"--output={t}/o/z.####.exr", f"--matte={t}/m.#.png", "--matte-offset", "2",
-                    f"--preview={t}/p.mp4"]
+    full = lambda name: str(tmp_path / name)  # noqa: E731
+    assert args == [full("a b.mov"), f"--output={full('o/z.####.exr')}", f"--matte={full('m.#.png')}",
+                    "--matte-offset", "2", f"--preview={full('p.mp4')}"]
     assert jobs.absolute(args) == args
     mapped = jobs._map_paths(args, [(t, "/net/x")])
     assert mapped[0] == "/net/x/a b.mov" and mapped[1] == "--output=/net/x/o/z.####.exr"
@@ -321,14 +322,16 @@ def test_damaged_entries_do_not_break_the_queue(plate, tmp_path, text):
 
 def test_scan(tmp_path, capsys):
     d = tmp_path / "day"
+    nl = " " if system.WINDOWS else "\n"  # there, names cannot have it
     for name in ("a.mov", "a.mp4", "s/x.0001.exr", "s/x.0002.exr", "s/zgen/x_z.0001.exr", "s/zgen/x_z.0002.exr",
-                 "still1.png", ".hidden/b.mov", "._a.mov", "notes.txt", "take#2.mov", "new\nline/a\nb.1.png", "new\nline/a\nb.2.png"):
+                 "still1.png", ".hidden/b.mov", "._a.mov", "notes.txt", "take#2.mov", f"new{nl}line/a{nl}b.1.png", f"new{nl}line/a{nl}b.2.png"):
         (d / name).parent.mkdir(parents=True, exist_ok=True)
         (d / name).write_text("")
-    assert [os.path.relpath(p, d) for p in names.discover(d)] == ["a.mov", "a.mp4", "new\nline/a\nb.#.png", "s/x.####.exr", "take#2.mov"]
+    assert [Path(p).relative_to(d).as_posix() for p in names.discover(d)] == [
+        "a.mov", "a.mp4", f"new{nl}line/a{nl}b.#.png", "s/x.####.exr", "take#2.mov"]
     assert jobs.main(["scan", str(d), "--output-dir", str(tmp_path / "o"), "--", "--half"]) == 0
-    outs = [os.path.relpath(j.output, tmp_path) for j in jobs.Queue().jobs()]
-    assert outs == ["o/a_z.####.exr", "o/a_mp4_z.####.exr", "o/new\nline/a\nb_z.####.exr", "o/s/x_z.####.exr", "o/take#2_z.####.exr"]
+    outs = [Path(j.output).relative_to(tmp_path).as_posix() for j in jobs.Queue().jobs()]
+    assert outs == ["o/a_z.####.exr", "o/a_mp4_z.####.exr", f"o/new{nl}line/a{nl}b_z.####.exr", "o/s/x_z.####.exr", "o/take#2_z.####.exr"]
     assert names.split_pattern("take#2_z.####.exr") == ("take#2_z.", 4, ".exr")
     assert jobs.main(["scan", str(d / "none")]) == 1
     capsys.readouterr()

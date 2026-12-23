@@ -54,7 +54,7 @@ def texts(w):
         elif isinstance(x, QTableWidget):
             found += [x.horizontalHeaderItem(i).text() for i in range(x.columnCount())]
     found += [a.text() for a in w.findChildren(QAction)]
-    found = [t.split(" · /")[0] for t in found]  # the folder of the queue
+    found = [re.split(r" · (?:/|[A-Z]:)", t)[0] for t in found]  # the folder of the queue
     return {t for t in found if t and not re.fullmatch(r"GPU .*|[\d.,\- ]+", t)}
 
 
@@ -119,7 +119,7 @@ def test_texts_fit(font, window):
 def messages():
     """Every message raised in the engine, with X in place of what is variable."""
     for name in ("media", "pipeline", "models", "jobs", "gui", "viewer"):
-        for node in ast.walk(ast.parse((SRC / f"{name}.py").read_text())):
+        for node in ast.walk(ast.parse((SRC / f"{name}.py").read_text(encoding="utf-8"))):
             if not (isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call) and node.exc.args):
                 continue
             arg = node.exc.args[0]

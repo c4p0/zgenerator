@@ -56,6 +56,56 @@ jobs:
       - run: uv sync --locked
       - run: uv run --no-sync pytest -q -ra
 
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Inno Setup
+        timeout-minutes: 10
+        run: choco install innosetup -y --no-progress
+      - run: packaging/windows/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/*.exe
+      - name: Install the package
+        timeout-minutes: 10
+        run: MSYS2_ARG_CONV_EXCL='*' dist/*.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=install.log || { cat install.log; exit 1; }
+      - run: packaging/smoke-test.sh "$(cygpath "$LOCALAPPDATA")/Programs/zgenerator/bin" smoke
+      - name: Remove the package
+        run: |
+          cd "$(cygpath "$LOCALAPPDATA")/Programs/zgenerator"
+          MSYS2_ARG_CONV_EXCL='*' ./unins000.exe /VERYSILENT /SUPPRESSMSGBOXES
+          cd /
+          sleep 20
+          test ! -e "$(cygpath "$LOCALAPPDATA")/Programs/zgenerator/bin"
+          test ! -e "$(cygpath "$LOCALAPPDATA")/zgenerator/venv"
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - run: packaging/macos/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: dist/*.dmg
+      - name: Install the package
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/dmg dist/*.dmg
+          cp -R /tmp/dmg/zgenerator.app /Applications/
+          hdiutil detach /tmp/dmg
+      - run: packaging/smoke-test.sh /Applications/zgenerator.app/Contents/Resources/bin smoke
+      - name: Remove the environment
+        run: |
+          /Applications/zgenerator.app/Contents/Resources/bin/zgen-setup --remove
+          test ! -e "$HOME/Library/Application Support/zgenerator/venv"
+
   package:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

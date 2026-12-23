@@ -1,0 +1,5 @@
+# The same bytes in every system: the packages are built from what is committed.
+* text=auto eol=lf
+*.ico binary
+*.icns binary
+ofx/include/** -text

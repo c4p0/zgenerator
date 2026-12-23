@@ -572,9 +572,12 @@ class Window(QMainWindow):
         button("", "Previous frame (←)", lambda: self._step(-1), icons.SP_MediaSeekBackward)
         self.play_btn = button("", "Play (space)", self._toggle_play, icons.SP_MediaPlay)
         button("", "Next frame (→)", lambda: self._step(1), icons.SP_MediaSeekForward)
-        button("In", "Range start (I)", lambda: self._mark(0)).setMaximumWidth(44)
-        button("Out", "Range end (O)", lambda: self._mark(1)).setMaximumWidth(44)
-        button("All", "Process the whole clip", self._clear_span).setMaximumWidth(56)
+        for b, width in (
+            (button("In", "Range start (I)", lambda: self._mark(0)), 44),
+            (button("Out", "Range end (O)", lambda: self._mark(1)), 44),
+            (button("All", "Process the whole clip", self._clear_span), 56),
+        ):
+            b.setMaximumWidth(max(width, b.fontMetrics().horizontalAdvance(b.text()) + 16))
         self.span_label = QLabel()
         controls.addWidget(self.span_label)
         controls.addStretch(1)

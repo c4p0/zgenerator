@@ -47,7 +47,7 @@ class Settings:
     overwrite: bool = False
     keep_cache: bool = False
     short_side: int = 518
-    device: str = "cuda"
+    device: str = "auto"
 
 
 class Cache:
@@ -191,7 +191,7 @@ def _save(path: Path, spec: oiio.ImageSpec, pixels: np.ndarray, attrs: dict) -> 
     ok = ok and out.close()
     if not ok:
         err = out.geterror() if out else oiio.geterror()
-        tmp.unlink(missing_ok=True)
+        system.unlink(tmp)
         raise RuntimeError(f"Could not write {path}: {err}")
     system.replace(tmp, path)  # atomic: never leaves a partial EXR under the final name
 
@@ -286,8 +286,7 @@ def run(clip: Clip, cfg: Settings, log=print) -> None:
         raise MediaError("--invert only applies to --mode relative")
     if cfg.half and cfg.mode == "metric" and cfg.max_distance > HALF_MAX:
         raise MediaError(f"--half cannot store more than {HALF_MAX:g} m: lower --max-distance")
-    if cfg.device == "cuda" and not torch.cuda.is_available():
-        raise MediaError("No CUDA GPU available. Use --device cpu (much slower)")
+    cfg.device = models.pick_device(cfg.device)
 
     outputs = [frame_path(cfg.output, f) for f in clip.frames]
     inputs = {p.resolve() for p in clip.files or [clip.path]}
@@ -442,8 +441,7 @@ def _infer(cache: Cache, ranges, cfg: Settings, nets: Nets) -> None:
             done.add((a, b))
             cache.save(shots=sorted(done))
     del net
-    if cfg.device == "cuda":
-        torch.cuda.empty_cache()
+    models.free_gpu(cfg.device)
 
 
 def _output_maps(clip: Clip, cache: Cache, ranges, cfg: Settings, w: int, nets: Nets, log) -> list[dict]:
@@ -489,8 +487,7 @@ def _output_maps(clip: Clip, cache: Cache, ranges, cfg: Settings, w: int, nets: 
     if leave:
         leave()
     del net
-    if cfg.device == "cuda":
-        torch.cuda.empty_cache()
+    models.free_gpu(cfg.device)
     return maps
 
 
@@ -633,10 +630,10 @@ def _preview(clip: Clip, cache: Cache, ranges, path: Path) -> None:
     except BaseException:
         proc.kill()
         proc.wait()
-        tmp.unlink(missing_ok=True)
+        system.unlink(tmp)
         raise
     if proc.wait() != 0:
-        tmp.unlink(missing_ok=True)
+        system.unlink(tmp)
         raise RuntimeError(f"ffmpeg could not write {path}")
     system.replace(tmp, path)
 

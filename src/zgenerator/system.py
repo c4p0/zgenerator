@@ -100,6 +100,10 @@ def rename(source, target) -> None:
     _insist(lambda: os.rename(source, target))
 
 
+def unlink(path: Path) -> None:
+    _insist(lambda: path.unlink(missing_ok=True))
+
+
 def read_text(path: Path) -> str:
     return _insist(lambda: path.read_text(encoding="utf-8"))
 

@@ -136,7 +136,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--size", type=int, default=518, help="short side for the model (518)")
     g.add_argument("--overwrite", action="store_true", help="overwrite existing EXRs")
     g.add_argument("--keep-cache", action="store_true", help="keep .zgen_cache")
-    g.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
+    g.add_argument("--device", choices=("auto", "cuda", "mps", "cpu"), default="auto")
     return p
 
 

@@ -1,0 +1,16 @@
+Programs included in the packages for Windows and macOS
+=======================================================
+
+FFmpeg 9.1 (ffmpeg, ffprobe): GNU General Public License, version 3
+    Source code:       https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+    Build for Windows: https://www.gyan.dev/ffmpeg/builds/ (essentials), by Gyan Doshi
+    Build for macOS:   https://ffmpeg.martin-riedl.de/, by Martin Riedl
+                       Build script: https://git.martin-riedl.de/ffmpeg/build-script
+    The versions of the libraries inside, such as x264, are listed on those pages.
+    FFmpeg is a separate program, not modified. FFmpeg is a trademark of Fabrice Bellard.
+
+uv: Apache License 2.0 or MIT License
+    https://github.com/astral-sh/uv
+
+On first use, uv downloads Python, PyTorch and other libraries from their official sites. Each one
+has its own license, inside the environment that it creates.

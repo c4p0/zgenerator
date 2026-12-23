@@ -62,6 +62,24 @@ def model_size(width: int, height: int, short_side: int = 518) -> tuple[int, int
     return snap(width), snap(height)
 
 
+def pick_device(requested: str = "auto") -> str:
+    """The GPU of this computer: NVIDIA (cuda) or Apple (mps)."""
+    have = {"cuda": torch.cuda.is_available, "mps": torch.backends.mps.is_available, "cpu": lambda: True}
+    if requested != "auto":
+        if not have[requested]():
+            raise RuntimeError(f"No {requested.upper()} GPU available. Use --device cpu (much slower)")
+        return requested
+    for device in ("cuda", "mps"):
+        if have[device]():
+            return device
+    raise RuntimeError("No supported GPU available. Use --device cpu (much slower)")
+
+
+def free_gpu(device: str) -> None:
+    if device != "cpu":
+        getattr(torch, device).empty_cache()
+
+
 def _normalize(rgb: np.ndarray, device: str) -> torch.Tensor:
     x = torch.from_numpy(rgb).to(device).permute(0, 3, 1, 2).float() / 255.0
     mean = torch.tensor(_MEAN, device=device).view(1, 3, 1, 1)
@@ -80,6 +98,8 @@ def load_vda(device: str = "cuda") -> torch.nn.Module:
 
 def fit_affine(x: torch.Tensor, y: torch.Tensor, w: torch.Tensor | None = None):
     """Least squares y ≈ a·x + b, centered to avoid losing precision."""
+    if x.device.type == "mps":  # it has no 64-bit floats
+        x, y, w = x.cpu(), y.cpu(), None if w is None else w.cpu()
     x, y = x.double().flatten(), y.double().flatten()
     w = torch.ones_like(x) if w is None else w.double().flatten()
     s = w.sum()

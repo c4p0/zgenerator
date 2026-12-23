@@ -5,6 +5,7 @@
 import os
 import shutil
 import subprocess
+import sys
 
 import numpy as np
 import OpenImageIO as oiio
@@ -576,6 +577,7 @@ def test_matte_with_other_aspect(seq, tmp_path, capsys):
 
 def test_home_in_paths_and_start_frame(seq, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     assert run(seq, "~/o/z.####.exr", "--preview=~/o/p.mp4") == 0
     assert (tmp_path / "o/p.mp4").exists() and not (tmp_path / "~").exists()
@@ -606,7 +608,7 @@ def test_full_disk_is_an_error_and_leaves_nothing(seq, tmp_path, monkeypatch, ca
     def full(*_):
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(pipeline.os, "posix_fallocate", full)
+    monkeypatch.setattr(pipeline.system, "allocate", full)
     assert run(seq, tmp_path / "o/z.####.exr") == 1
     assert "cache" in capsys.readouterr().err
     assert not list((tmp_path / "o").rglob("*"))
@@ -784,6 +786,7 @@ def test_hidden_files_are_not_a_sequence(seq):
     assert len(media.open_clip(str(seq))) == 40
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux allows such names")
 def test_name_that_is_not_utf8(tmp_path, capsys):
     folder = os.fsdecode(os.fsencode(tmp_path) + b"/caf\xe9")
     os.mkdir(folder)

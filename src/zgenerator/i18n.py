@@ -192,7 +192,8 @@ ERRORS = {
     "--invert only applies to --mode relative": "Invertir solo se usa en el modo relativo",
     "--half cannot store more than {} m: lower --max-distance":
         "El Z de 16 bits no puede guardar más de {} m: baja la distancia máxima",
-    "No CUDA GPU available. Use --device cpu (much slower)": "No hay ninguna GPU CUDA disponible",
+    "No supported GPU available. Use --device cpu (much slower)": "No hay ninguna GPU compatible disponible",
+    "No {} GPU available. Use --device cpu (much slower)": "No hay ninguna GPU {} disponible",
     "The output would overwrite the input footage": "La salida sobrescribiría el material de entrada",
     "--preview must be a video, e.g. {}": "La revisión debe ser un video, p. ej. {}",
     "--preview would overwrite the input footage": "La revisión sobrescribiría el material de entrada",

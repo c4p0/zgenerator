@@ -140,3 +140,55 @@ time.sleep(60)
 @pytest.mark.skipif(system.WINDOWS, reason="signals")
 def test_sigterm_is_a_plain_one():
     assert system.Stopper().env == {} and signal.SIGTERM == 15
+
+
+def test_device(monkeypatch):
+    import torch
+
+    from zgenerator import models
+
+    def have(cuda, mps):
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: cuda)
+        monkeypatch.setattr(torch.backends.mps, "is_available", lambda: mps)
+
+    have(True, False)
+    assert models.pick_device() == "cuda" and models.pick_device("cpu") == "cpu"
+    have(False, True)
+    assert models.pick_device() == "mps"
+    with pytest.raises(RuntimeError, match="No CUDA GPU"):
+        models.pick_device("cuda")
+    have(False, False)
+    with pytest.raises(RuntimeError, match="No supported GPU"):
+        models.pick_device()
+
+
+@pytest.mark.skipif(not system.MAC, reason="GPU of Apple")
+def test_the_gpu_of_apple_gives_the_same_as_the_cpu():
+    """Real networks with random weights: every operation, without downloading the models."""
+    import numpy as np
+    import torch
+
+    from zgenerator import models, refine
+    from zgenerator.media import DisplayTransform
+    from zgenerator.vendor.video_depth_anything.video_depth import VideoDepthAnything
+
+    if not torch.backends.mps.is_available():
+        pytest.skip("no GPU in this computer")
+    torch.manual_seed(0)
+    rng = np.random.default_rng(0)
+    rgb = rng.integers(0, 255, (models.WINDOW, 70, 126, 3), dtype=np.uint8)
+    net = VideoDepthAnything("vits", features=64, out_channels=[48, 96, 192, 384]).eval()
+    metric = models.MetricNet().eval()
+    x = torch.from_numpy(rng.random((70, 126), dtype=np.float32))
+    guide = torch.from_numpy(rng.random((3, 200, 360), dtype=np.float32))
+    plate = rng.integers(0, 65535, (200, 360, 3), dtype=np.uint16)
+    out = {}
+    for d in ("cpu", "mps"):
+        depth = np.stack([z for _, z in models.infer_disparity(net.to(d), lambda i: rgb[i], models.WINDOW, d)])
+        z, _ = models.infer_metric(metric.to(d), rgb[0], 100.0, d)
+        up = refine.upscale(x.to(d), guide.to(d), (200, 360))
+        color = [DisplayTransform(s, 0.5, d)(plate).cpu().numpy() for s in ("srgb", "ACEScg", "ARRI LogC4")]
+        out[d] = [depth, z.cpu().numpy(), up.cpu().numpy(), *color]
+    for a, b in zip(out["cpu"], out["mps"]):
+        assert np.isfinite(b).all()
+        assert np.abs(a - b).mean() <= 0.01 * max(np.ptp(a), 1e-6)
