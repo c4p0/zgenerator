@@ -43,7 +43,7 @@ def window(tmp_path, monkeypatch):
     def use(delay):
         code = (
             f"import sys; from zgenerator import jobs; jobs.SERVE = [sys.executable, {FAKE!r}, '{delay}']; "
-            "jobs.BEAT = 0.1; jobs.gpus = lambda: []; sys.exit(jobs.main())"
+            "jobs.BEAT = 0.1; jobs.gpus = lambda: []; sys.argv += ['--gpus', 'cpu']; sys.exit(jobs.main())"
         )
         monkeypatch.setattr(gui_queue, "RUN", ["-c", code])
 
