@@ -308,7 +308,8 @@ static int launch(void) {
     SetEnvironmentVariableW(L"PYTHONHOME", NULL);
 
     if (!wcscmp(name, L"zgen-setup")) {
-        if (!wcsncmp(args, L"--remove", 8)) {
+        if (!wcscmp(args, L"--ofx") || !wcscmp(args, L"--remove-ofx")) return plugin(args);
+        if (!wcscmp(args, L"--remove")) {
             const wchar_t *files[] = {L"venv", L"python", L"cache", L"pycache"};
             for (int i = 0; i < 4; i++) remove_tree(files[i]);
             join(path, data, L"lock.sha256");
@@ -326,7 +327,6 @@ static int launch(void) {
             fgetws(path, 16, stdin);
             return 1;
         }
-        if (!wcscmp(args, L"--ofx") || !wcscmp(args, L"--remove-ofx")) return plugin(args);
         if (*args && wcsncmp(args, L"--yes", 5)) {
             say(L"usage: zgen-setup [--yes | --remove | --ofx | --remove-ofx]\n");
             return 2;
