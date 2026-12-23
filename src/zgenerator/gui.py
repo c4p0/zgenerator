@@ -1030,8 +1030,14 @@ class Window(QMainWindow):
                 if k in self.defaults
                 and (k == "span" or isinstance(v, type(self.defaults[k])))
             }
+            if good.get("span"):
+                good["span"] = [int(v) for v in good["span"]][:2]
+                good["span"][1]  # both ends
+            good["refs"] = [
+                [int(f), int(x), int(y), float(m)] for f, x, y, m in good.get("refs", [])
+            ]
             return float(date), {**self.defaults, **good}
-        except (TypeError, ValueError, AttributeError):
+        except (TypeError, ValueError, AttributeError, IndexError):
             return 0.0, {}
 
     def _saved_shot(self) -> dict:

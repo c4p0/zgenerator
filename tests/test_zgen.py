@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """I/O and logic tests. No GPU or weights needed: the network is replaced by a fake one."""
 
+import os
 import shutil
 import subprocess
 
@@ -10,7 +11,7 @@ import OpenImageIO as oiio
 import pytest
 import torch
 
-from zgenerator import cli, media, models, pipeline, refine, shots
+from zgenerator import cli, media, models, pipeline, refine, shots, viewer
 
 W, H = 160, 90
 
@@ -727,3 +728,102 @@ def test_rotated_video(tmp_path):
     clip = media.open_clip(b)
     assert (clip.width, clip.height) == (H, W)
     assert next(iter(clip.read())).shape == (W, H, 3)
+
+
+@pytest.mark.parametrize("damage", ["state", "list", "no disp", "no rgb", "short", "empty"])
+def test_damaged_cache_starts_again(seq, tmp_path, damage):
+    """Never a wrong Z in silence: the missing data used to be read as zeros."""
+    out = tmp_path / "o"
+    assert run(seq, out / "z.####.exr", "--keep-cache") == 0
+    want = [read(p)[0] for p in sorted(out.glob("*.exr"))]
+    cache = next((out / ".zgen_cache").iterdir())
+    if damage == "state":
+        (cache / "state.json").write_text("")
+    elif damage == "list":
+        (cache / "state.json").write_text("[1]")
+    elif damage == "short":
+        with open(cache / "disp.npy", "r+b") as f:
+            f.truncate(5000)
+    elif damage == "empty":
+        (cache / "rgb.npy").write_bytes(b"")
+    else:
+        (cache / f"{damage[3:]}.npy").unlink()
+    for p in out.glob("*.exr"):
+        p.unlink()
+    FakeNet.calls = 0
+    assert run(seq, out / "z.####.exr") == 0
+    assert all(np.array_equal(a, read(p)[0]) for a, p in zip(want, sorted(out.glob("*.exr"))))
+    assert [p.suffix for p in out.iterdir()] == [".exr"] * 40
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="no ffmpeg")
+@pytest.mark.parametrize("cut", ["0.33", "0.5", "0.51"])
+def test_trimmed_without_encoding(tmp_path, cut):
+    """The container declares one more frame than it shows."""
+    whole, part = tmp_path / "a.mov", tmp_path / "b.mov"
+    cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x36:r=25:d=2"]
+    cmd += ["-f", "lavfi", "-i", "sine=d=2", "-c:v", "prores_ks", "-c:a", "aac"]
+    subprocess.run([*cmd, str(whole)], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-ss", cut, "-i", str(whole), "-t", "1", "-c", "copy", str(part)], check=True)
+    clip = media.open_clip(str(part))
+    frames = list(clip.read())
+    assert len(frames) == len(clip)
+    assert np.array_equal(next(clip.subset([7, 8]).read()), frames[7])
+    assert media.open_clip(str(whole)).seekable
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "2000", "x"])
+def test_bad_exposure(seq, tmp_path, value):
+    with pytest.raises(SystemExit) as e:
+        run(seq, tmp_path / "o/z.####.exr", f"--exposure={value}")
+    assert e.value.code == 2
+
+
+def test_hidden_files_are_not_a_sequence(seq):
+    (seq / "._p.1001.exr").write_bytes(b"x")
+    assert len(media.open_clip(str(seq))) == 40
+
+
+def test_name_that_is_not_utf8(tmp_path, capsys):
+    folder = os.fsdecode(os.fsencode(tmp_path) + b"/caf\xe9")
+    os.mkdir(folder)
+    write(tmp_path / "a.1.exr", image(0))
+    os.rename(tmp_path / "a.1.exr", f"{folder}/a.1.exr")
+    assert run(folder, tmp_path / "o/z.####.exr") == 1
+    assert "UTF-8" in capsys.readouterr().err
+
+
+def test_viewer_with_holes_in_the_z(seq, tmp_path):
+    z = np.full((H, W, 1), 0.5, np.float32)
+    z[:10], z[0, 0], z[1, 1] = 0.1, np.nan, np.inf
+    spec = oiio.ImageSpec(W, H, 1, oiio.FLOAT)
+    spec.channelnames = ("Z",)
+    buf = oiio.ImageBuf(spec)
+    assert buf.set_pixels(oiio.ROI(), z) and buf.write(str(tmp_path / "z.1001.exr"))
+    got, _ = viewer._read_z(tmp_path / "z.1001.exr")
+    assert np.isfinite(got).all() and got.max() == 0.5
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="no ffmpeg")
+def test_avi_with_audio(tmp_path):
+    cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x36:r=25:d=1"]
+    cmd += ["-f", "lavfi", "-i", "sine=d=1", "-c:v", "mjpeg", str(tmp_path / "a.avi")]
+    subprocess.run(cmd, check=True)
+    clip = media.open_clip(str(tmp_path / "a.avi"))
+    frames = list(clip.read())
+    assert len(clip) == len(frames)
+    assert np.array_equal(next(clip.subset([9, 10]).read()), frames[9])
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="no ffmpeg")
+@pytest.mark.parametrize("rate", ["25", "24000/1001", "30000/1001", "60000/1001"])
+def test_mxf_ranges(tmp_path, rate):
+    """Its timestamps are whole frames: a range used to start one frame early."""
+    cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s=1280x720:r={rate}:d=1"]
+    cmd += ["-c:v", "dnxhd", "-profile:v", "dnxhr_sq", "-pix_fmt", "yuv422p", str(tmp_path / "a.mxf")]
+    subprocess.run(cmd, check=True)
+    clip = media.open_clip(str(tmp_path / "a.mxf"))
+    frames = [f[::8, ::8].copy() for f in clip.read()]
+    assert clip.seekable
+    for i in (1, 2, 7, 20):
+        assert np.array_equal(next(clip.subset([i, i + 1]).read())[::8, ::8], frames[i])

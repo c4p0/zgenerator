@@ -205,7 +205,8 @@ def test_settings_of_each_shot(window, plate, tmp_path):
         w2.close()
 
 
-@pytest.mark.parametrize("text", ["", "{", "[1]", "[1, 2]", '[1, {"focal": "x", "refs": 3, "new": 1}]'])
+@pytest.mark.parametrize("text", ["", "{", "[1]", "[1, 2]", '[1, {"focal": "x", "refs": 3, "new": 1}]',
+                                  '[1, {"span": 5}]', '[1, {"span": [3]}]', '[1, {"refs": [[1]]}]'])
 def test_damaged_settings_are_ignored(window, plate, text):
     w = window
     w.source = str(plate / "sh.####.png")

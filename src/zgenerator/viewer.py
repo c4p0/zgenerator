@@ -66,6 +66,9 @@ def _read_z(path) -> tuple[np.ndarray, str]:
     if buf.roi != buf.roi_full:  # EXR with overscan: compared against the display window
         buf = oiio.ImageBufAlgo.crop(buf, buf.roi_full)
     z = buf.get_pixels(oiio.FLOAT)[..., 0]
+    if not np.isfinite(z).all():  # a Z from other software may have holes or an infinite background
+        known = z[np.isfinite(z)]
+        z = np.nan_to_num(z, nan=0.0, posinf=known.max() if known.size else 0.0, neginf=0.0)
     mode = buf.spec().getattribute("zgen:mode") or "relative"
     return _small(1.0 / np.maximum(z, 1e-6) if mode == "metric" else z), mode
 
@@ -130,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("z", help="zgen EXR pattern, e.g. out/shot.####.exr")
     p.add_argument("--start-frame", type=int, default=1, help="the same one used in zgen")
     p.add_argument("--colorspace", default="auto")
-    p.add_argument("--port", type=int, default=0)
+    p.add_argument("--port", type=int, default=0, choices=range(65536), metavar="N")
     p.add_argument("--no-browser", action="store_true")
     a = p.parse_args(argv)
     try:

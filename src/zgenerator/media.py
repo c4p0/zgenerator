@@ -188,8 +188,9 @@ class Clip:
         trim = ""
         if skip and self.seekable:
             num, _, den = self.fps.partition("/")
-            # Half a frame earlier: timestamp rounding never lands on the next frame.
-            cmd += ["-ss", f"{(skip - 0.5) * float(den or 1) / float(num):.6f}"]
+            # A quarter of a frame earlier, so rounding never lands on the next one. Not half: MXF
+            # timestamps are whole frames, and half would round to the previous one.
+            cmd += ["-ss", f"{(skip - 0.25) * float(den or 1) / float(num):.6f}"]
         elif skip:
             # Still decoded, but not converted or sent through the pipe.
             trim = f"trim=start_frame={skip},"
@@ -474,6 +475,7 @@ def open_clip(
     allow_missing: bool = False,
 ) -> Clip:
     path = Path(source).expanduser()
+    _check_name(path)
     if path.suffix.lower() in VIDEO_EXT:
         # With a range, counting up to its end is enough.
         limit = frame_range[1] - start_frame + 1 if frame_range else None
@@ -513,12 +515,22 @@ def open_clip(
     return clip
 
 
+def _check_name(path: Path) -> None:
+    try:
+        str(path).encode()
+    except UnicodeEncodeError as e:  # OpenImageIO only takes UTF-8
+        name = os.fsencode(path).decode("utf-8", "replace")
+        raise MediaError(f"The path is not valid UTF-8, rename it: {name}") from e
+
+
 def _find_sequence(path: Path) -> dict[int, Path]:
+    _check_name(path)
     if path.is_dir():
         groups: dict[tuple[str, str], int] = {}
         for p in path.iterdir():
             m = re.match(r"(.*?)(\d+)(\.[^.]+)\Z", p.name)
-            if m and p.suffix.lower() in IMAGE_EXT:
+            # Hidden ones do not count: macOS leaves a "._" file for each image on shared disks.
+            if m and p.suffix.lower() in IMAGE_EXT and not p.name.startswith("."):
                 key = (m.group(1), m.group(3))
                 groups[key] = groups.get(key, 0) + 1
         if len(groups) != 1:
@@ -546,7 +558,7 @@ def _open_video(path: Path, start_frame: int, limit: int | None = None) -> Clip:
         raise MediaError(f"Not installed: {', '.join(missing)}")
     # All the fields: ffprobe 4 does not know the name of the section that holds the rotation.
     cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-of", "json", "-show_streams", str(path)]
-    res = subprocess.run(cmd, capture_output=True, text=True)
+    res = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
     streams = json.loads(res.stdout or "{}").get("streams") if res.returncode == 0 else None
     if not streams:
         raise MediaError(f"ffprobe found no video in {path}: {res.stderr.strip()}")
@@ -563,8 +575,16 @@ def _open_video(path: Path, start_frame: int, limit: int | None = None) -> Clip:
     # Intra and constant fps: the container's counter is valid and frames can be seeked.
     # Otherwise it may not match what is decoded, so frames are really counted.
     seekable = st["codec_name"] in INTRA_CODECS and fps == st["r_frame_rate"]
+    # AVI: with audio, both its counter and its timestamps are one frame off.
+    seekable = seekable and path.suffix.lower() != ".avi"
     declared = st.get("nb_frames", "")
-    n = int(declared) if seekable and declared.isdecimal() else _count_frames(path, limit)
+    counted = seekable and declared.isdecimal()
+    if counted:
+        # A clip trimmed without re-encoding stores more frames than it shows.
+        num, _, den = fps.partition("/")
+        shown = float(st.get("duration") or 0) * float(num) / float(den or 1)
+        counted = seekable = abs(int(declared) - shown) < 0.05
+    n = int(declared) if counted else _count_frames(path, limit)
     if n == 0:
         raise MediaError(f"Could not decode any frame of {path}")
     # Without a declared matrix swscale assumes BT.601; for HD and above BT.709 is the norm.

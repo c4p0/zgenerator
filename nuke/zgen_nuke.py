@@ -138,7 +138,21 @@ def _source_read(node):
 
 
 def _path(read):
-    path = nuke.filename(read)
+    """The full-resolution file: in proxy mode, nuke.filename() returns the proxy."""
+    proxy = nuke.root()["proxy"]
+    wanted = read["proxy"].value() and proxy.value()
+    try:
+        if wanted:
+            with nuke.Undo():
+                nuke.Undo.disable()
+                proxy.setValue(False)
+        path = nuke.filename(read)
+    except RuntimeError as e:  # e.g. a folder called [v1] is read as a TCL expression
+        raise ZGenError(f"{read.name()}: could not evaluate the file name: {e}") from e
+    finally:
+        if wanted:
+            proxy.setValue(True)
+            nuke.Undo.enable()
     if not path:
         raise ZGenError(f"{read.name()} has no file")
     return path
@@ -166,9 +180,13 @@ def build_command(node):
     path = _path(read)
     first, last = int(node["z_first"].value()), int(node["z_last"].value())
     # No evaluate(): it would replace #### with the current frame. Only TCL expressions are resolved.
-    output = node["z_output"].value() or default_output(path)
-    if "[" in output:
-        output = nuke.tcl("subst", output)
+    typed = node["z_output"].value()
+    output = typed or default_output(path)
+    if "[" in typed:
+        try:
+            output = nuke.tcl("subst", output)
+        except RuntimeError as e:
+            raise ZGenError(f"Could not evaluate the output '{output}': {e}") from e
     mode = node["z_mode"].value()
     args = [path, "-o", output, "--mode", mode, "--frames", f"{first}-{last}"]
     if path.lower().endswith(MOVIES):
@@ -192,15 +210,16 @@ def build_command(node):
         args.append("--overwrite")
     matte = node["z_matte"].value().strip()
     if matte:
-        matte_read = nuke.toNode(matte)
+        with nuke.toNode(node.fullName().rpartition(".")[0]) or nuke.root():
+            matte_read = nuke.toNode(matte)
         if matte_read is None or matte_read.Class() != "Read":
             raise ZGenError(f"There is no Read named '{matte}' for the matte")
         args += ["--matte", _path(matte_read)]
         args += ["--matte-offset", str(int(node["z_matte_offset"].value()))]
     colorspace = node["z_colorspace"].value().strip() or _read_colorspace(read)
     info = {
-        "node": node.name(),
-        "read": read.name(),
+        "node": node.fullName(),
+        "read": read.fullName(),
         "output": output,
         "first": first,
         "last": last,
@@ -288,16 +307,24 @@ def _execute(args, info, progress=None):
 
 def _load_result(info):
     """Read for the result and, if it only has Z, a Copy that joins it to the plate."""
+    group = nuke.toNode(info["node"].rpartition(".")[0]) or nuke.root()
+    with group:
+        return _load_in_group(info)
+
+
+def _load_in_group(info):
     source = nuke.toNode(info["read"])
     node = nuke.toNode(info["node"])
     anchor = node or source
-    label = "zgen_" + info["node"]
+    # A literal [v1] in the path: without the backslash Nuke would run it as TCL.
+    output = re.sub(r"([\[\]])", r"\\\1", info["output"])
+    label = "zgen_" + info["node"].rpartition(".")[2]
     result = nuke.toNode(label)
     if result is not None and result.Class() == "Read":
-        result["file"].setValue(info["output"])
+        result["file"].setValue(output)
         result["reload"].execute()
     else:
-        result = nuke.nodes.Read(name=label, file=info["output"])
+        result = nuke.nodes.Read(name=label, file=output)
         if anchor:
             result.setXYpos(anchor.xpos() + 150, anchor.ypos())
         if source and not info["rgb"]:

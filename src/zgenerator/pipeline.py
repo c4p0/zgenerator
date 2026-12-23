@@ -63,18 +63,14 @@ class Cache:
 
     def __init__(self, root: Path, key: str, n: int, h: int, w: int) -> None:
         self.dir = root / key
-        self.dir.mkdir(parents=True, exist_ok=True)
-        self.lock = open(self.dir / "lock", "w")
-        try:
-            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as e:
-            self.lock.close()
-            raise MediaError("Another zgen is already processing this footage to that output") from e
+        self._lock()
         self.state_file = self.dir / "state.json"
-        self.state = json.loads(self.state_file.read_text()) if self.state_file.exists() else {}
+        arrays = {"rgb": (np.dtype(np.uint8), (n, h, w, 3)), "disp": (np.dtype(np.float32), (n, h, w))}
+        self.state = self._read_state()
+        if not all(self._intact(name, *a) for name, a in arrays.items()):
+            self.state = {}  # files damaged or deleted by hand: start again
         try:
-            self.rgb = self._open("rgb.npy", np.uint8, (n, h, w, 3))
-            self.disp = self._open("disp.npy", np.float32, (n, h, w))
+            self.rgb, self.disp = (self._open(name, *a) for name, a in arrays.items())
         except OSError as e:
             if not self.state:  # just created: do not leave it taking up disk space
                 self.rgb = self.disp = None
@@ -83,9 +79,46 @@ class Cache:
             need = n * h * w * 7 / 1e9
             raise MediaError(f"Could not create the cache ({need:.1f} GB) in {root}: {e}") from e
 
+    def _lock(self) -> None:
+        while True:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            try:
+                self.lock = open(self.dir / "lock", "w")
+            except FileNotFoundError:
+                continue  # another process has just finished and removed the folder
+            try:
+                fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as e:
+                self.lock.close()
+                raise MediaError("Another zgen is already processing this footage to that output") from e
+            try:
+                if os.path.samestat(os.fstat(self.lock.fileno()), os.stat(self.dir / "lock")):
+                    return
+            except FileNotFoundError:
+                pass
+            self.lock.close()  # it was removed between opening it and locking it
+
+    def _read_state(self) -> dict:
+        try:
+            state = json.loads(self.state_file.read_text())
+        except (OSError, ValueError):
+            return {}
+        return state if isinstance(state, dict) else {}
+
+    def _intact(self, name: str, dtype, shape) -> bool:
+        # Checked before mapping it: numpy extends a truncated file with zeros without failing.
+        try:
+            with open(self.dir / f"{name}.npy", "rb") as f:
+                np.lib.format.read_magic(f)
+                found = np.lib.format.read_array_header_1_0(f)
+                size = f.tell() + dtype.itemsize * int(np.prod(shape))
+                return found == (shape, False, dtype) and os.fstat(f.fileno()).st_size == size
+        except (OSError, ValueError):
+            return False
+
     def _open(self, name: str, dtype, shape):
-        path = self.dir / name
-        if path.exists() and self.state:
+        path = self.dir / f"{name}.npy"
+        if self.state:
             return np.lib.format.open_memmap(path, mode="r+")
         array = np.lib.format.open_memmap(path, mode="w+", dtype=dtype, shape=shape)
         # Real allocation: if it does not fit it fails here, not with a SIGBUS halfway through.

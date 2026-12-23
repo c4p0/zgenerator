@@ -31,6 +31,13 @@ def _positive(text: str) -> float:
     return v
 
 
+def _stops(text: str) -> float:
+    v = float(text)
+    if not abs(v) <= 100:
+        raise argparse.ArgumentTypeError("must be between -100 and 100")
+    return v
+
+
 def _frame(text: str) -> int:
     if not text.isdecimal():
         raise argparse.ArgumentTypeError("must be an integer, 0 or higher")
@@ -98,7 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="auto",
         help="auto | srgb | linear | acescg | OCIO name (auto: EXR linear, others sRGB)",
     )
-    g.add_argument("--exposure", type=float, default=0.0, help="stops, only for the model")
+    g.add_argument("--exposure", type=_stops, default=0.0, help="stops, only for the model")
     g.add_argument("--cuts", default="auto", help="auto | none | comma-separated frames")
     g.add_argument("--list-colorspaces", action=_ListColorspaces, nargs=0, help="list the available colorspaces and exit")
 
@@ -190,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\nInterrupted. Run the same command again to resume.", file=sys.stderr)
         return 130
-    except (MediaError, RuntimeError, OSError) as e:
+    except (MediaError, RuntimeError, OSError, MemoryError) as e:
         if type(e).__name__ == "OutOfMemoryError":
             e = (
                 "The GPU ran out of memory. Close other programs that use it and run the same "
