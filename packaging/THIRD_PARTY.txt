@@ -12,5 +12,9 @@ FFmpeg 9.1 (ffmpeg, ffprobe): GNU General Public License, version 3
 uv: Apache License 2.0 or MIT License
     https://github.com/astral-sh/uv
 
+OpenFX headers (BSD 3-Clause License) and zlib 1.3.1 (zlib License), inside the OpenFX plugin for Windows
+    https://github.com/AcademySoftwareFoundation/openfx, Copyright OpenFX and contributors to the OpenFX project
+    https://zlib.net, Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler
+
 On first use, uv downloads Python, PyTorch and other libraries from their official sites. Each one
 has its own license, inside the environment that it creates.

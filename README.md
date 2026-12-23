@@ -33,7 +33,7 @@ the defocus are only an illustration: zgenerator generates the Z, and the effect
 - macOS 15 or later, with Apple Silicon.
 
 The packages for Windows and macOS are in beta: please [report](https://github.com/c4p0/zgenerator/issues) what
-fails. The OpenFX plugin is only for Linux for now.
+fails. The OpenFX plugin is for Linux and Windows.
 
 ### Debian package
 
@@ -239,10 +239,11 @@ ZGen nodes selected, it sends all of them. The queue is processed from `zgen-gui
 
 ## From Natron and other OpenFX hosts
 
-An OpenFX plugin for Linux, `ZGenOFX`, generates the Z and outputs it as an image. Tested in Natron 2.5
-and 2.6, in Nuke 17 and in DaVinci Resolve Studio 21. In Nuke, the node of the previous section fits better.
+An OpenFX plugin for Linux and Windows, `ZGenOFX`, generates the Z and outputs it as an image. Tested in Natron 2.5
+and 2.6, in Nuke 17 and in DaVinci Resolve Studio 21, on Linux. In Nuke, the node of the previous section fits better.
 
-The `.deb` installs it in `/usr/OFX/Plugins`. From source, build it (requires g++ and zlib1g-dev) and tell the
+The `.deb` installs it in `/usr/OFX/Plugins`, and the Windows installer, if you tick its box, in
+`C:\Program Files\Common Files\OFX\Plugins`. From source, on Linux, build it (requires g++ and zlib1g-dev) and tell the
 host where it is:
 
 ```bash
@@ -271,10 +272,14 @@ zgen_natron.add_menu()
 ### DaVinci Resolve
 
 Tested in DaVinci Resolve Studio 21 for Linux, with videos. Not tested with image sequences, retimed clips
-or color managed projects.
+or color managed projects. On Windows (beta), the plugin is tested in a test host, not yet in Resolve.
 
-1. Install the `.deb`, run `zgen-setup` if you have not done it yet, and restart Resolve. If you built the
-   plugin from source, start Resolve from the terminal where you set `OFX_PLUGIN_PATH`.
+1. Install the plugin and restart Resolve:
+   - **Linux:** install the `.deb` and run `zgen-setup` if you have not done it yet. If you built the plugin
+     from source, start Resolve from the terminal where you set `OFX_PLUGIN_PATH`.
+   - **Windows:** in the installer, tick *OpenFX plugin for DaVinci Resolve*. It asks for administrator
+     permission. Then open zgenerator once, so that it downloads what it needs. If zgenerator is already
+     installed, run `zgen-setup --ofx` in a terminal instead.
 2. Add `ZGenOFX`, in the `zgenerator` group:
    - **Edit:** Effects > Open FX. Drag it from Filters to the clip, or from Generators to the timeline.
    - **Color:** Effects. Drag it to a node.
@@ -284,14 +289,16 @@ or color managed projects.
 5. Choose the `Mode`. For a trimmed clip of a long video, enable `Limit range` and enter `From` and `To`, in
    frames of the video.
 6. Click **Generate Z**. Resolve does not respond until it ends, shows no progress and cannot cancel. For long
-   shots, use **Send to queue**, run `zgen-queue run` in a terminal and, when it ends, click **Reload**.
+   shots, use **Send to queue**, run `zgen-queue run` in a terminal and, when it ends, click **Reload**. The
+   *Queue* tab of zgenerator also shows and runs it.
 7. In `Show`, choose `Z in RGB` to see the Z, or `Source RGB, Z in alpha` to keep the image.
 
 The EXRs are in the `zgen` folder next to the video, or where `Z file` says, for use in other programs.
 
 | Problem | What to check |
 |---|---|
-| `ZGenOFX` is not in the list | `/usr/OFX/Plugins/ZGen.ofx.bundle` exists (from 0.4.7) and Resolve was restarted |
+| `ZGenOFX` is not in the list | Resolve was restarted, and `ZGen.ofx.bundle` is in `/usr/OFX/Plugins` (Linux, from 0.4.7) or in `C:\Program Files\Common Files\OFX\Plugins` (Windows, from 0.5.0b2) |
+| It says that zgenerator is not set up | Open zgenerator, or run `zgen-setup`, and wait for the download |
 | The image is black | The Z of that frame does not exist: check `Status`, `Limit range` and `Frame offset`. Edit and Color show no error |
 | The Z is one frame off | `Frame offset` is 1 |
 | It says that the EXRs belong to another run | You changed the settings: enable `Overwrite` or choose another `Z file` |

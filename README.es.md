@@ -34,7 +34,7 @@ y el desenfoque solo son ilustrativos: zgenerator genera el Z y el efecto se hac
 - macOS 15 o posterior, con Apple Silicon.
 
 Los paquetes para Windows y macOS están en beta: por favor, [informa](https://github.com/c4p0/zgenerator/issues) de lo
-que falle. El plugin OpenFX es solo para Linux por ahora.
+que falle. El plugin OpenFX es para Linux y Windows.
 
 ### Paquete Debian
 
@@ -240,10 +240,11 @@ nodos ZGen seleccionados, los envía todos. La cola se procesa desde `zgen-gui` 
 
 ## Desde Natron y otros hosts OpenFX
 
-Un plugin OpenFX para Linux, `ZGenOFX`, genera el Z y lo entrega como imagen. Probado en Natron 2.5 y
-2.6, en Nuke 17 y en DaVinci Resolve Studio 21. En Nuke es más cómodo el nodo de la sección anterior.
+Un plugin OpenFX para Linux y Windows, `ZGenOFX`, genera el Z y lo entrega como imagen. Probado en Natron 2.5 y
+2.6, en Nuke 17 y en DaVinci Resolve Studio 21, en Linux. En Nuke es más cómodo el nodo de la sección anterior.
 
-El `.deb` lo instala en `/usr/OFX/Plugins`. Desde el código fuente, compílalo (requiere g++ y zlib1g-dev) e
+El `.deb` lo instala en `/usr/OFX/Plugins`, y el instalador de Windows, si marcas su casilla, en
+`C:\Program Files\Common Files\OFX\Plugins`. Desde el código fuente, en Linux, compílalo (requiere g++ y zlib1g-dev) e
 indica al host dónde está:
 
 ```bash
@@ -272,10 +273,15 @@ zgen_natron.add_menu()
 ### DaVinci Resolve
 
 Probado en DaVinci Resolve Studio 21 para Linux, con videos. Sin probar con secuencias de imágenes, clips con
-cambio de velocidad ni proyectos con gestión de color.
+cambio de velocidad ni proyectos con gestión de color. En Windows (beta), el plugin está probado en un host
+de prueba, aún no en Resolve.
 
-1. Instala el `.deb`, ejecuta `zgen-setup` si aún no lo has hecho y reinicia Resolve. Si compilaste el plugin
-   desde el código fuente, abre Resolve desde la terminal donde definiste `OFX_PLUGIN_PATH`.
+1. Instala el plugin y reinicia Resolve:
+   - **Linux:** instala el `.deb` y ejecuta `zgen-setup` si aún no lo has hecho. Si compilaste el plugin desde
+     el código fuente, abre Resolve desde la terminal donde definiste `OFX_PLUGIN_PATH`.
+   - **Windows:** en el instalador, marca *Plugin OpenFX para DaVinci Resolve*. Pide permiso de administrador.
+     Después abre zgenerator una vez, para que descargue lo que necesita. Si ya tienes zgenerator instalado,
+     basta con ejecutar `zgen-setup --ofx` en una terminal.
 2. Añade `ZGenOFX`, del grupo `zgenerator`:
    - **Edit:** Effects > Open FX. Arrástralo desde Filters al clip, o desde Generators a la timeline.
    - **Color:** Effects. Arrástralo a un nodo.
@@ -286,14 +292,15 @@ cambio de velocidad ni proyectos con gestión de color.
    `To`, en frames del video.
 6. Pulsa **Generate Z**. Resolve no responde hasta que termina, no muestra el progreso y no se puede cancelar.
    Para planos largos, pulsa **Send to queue**, ejecuta `zgen-queue run` en una terminal y, cuando termine,
-   pulsa **Reload**.
+   pulsa **Reload**. La pestaña *Cola* de zgenerator también la muestra y la procesa.
 7. En `Show`, elige `Z in RGB` para ver el Z, o `Source RGB, Z in alpha` para conservar la imagen.
 
 Los EXR quedan en la carpeta `zgen` junto al video, o donde indique `Z file`, para usarlos en otros programas.
 
 | Problema | Qué revisar |
 |---|---|
-| `ZGenOFX` no está en la lista | Que exista `/usr/OFX/Plugins/ZGen.ofx.bundle` (desde la 0.4.7) y que hayas reiniciado Resolve |
+| `ZGenOFX` no está en la lista | Que hayas reiniciado Resolve y que `ZGen.ofx.bundle` esté en `/usr/OFX/Plugins` (Linux, desde la 0.4.7) o en `C:\Program Files\Common Files\OFX\Plugins` (Windows, desde la 0.5.0b2) |
+| Dice que zgenerator no está configurado | Abre zgenerator, o ejecuta `zgen-setup`, y espera a que termine la descarga |
 | La imagen sale negra | Falta el Z de ese frame: revisa `Status`, `Limit range` y `Frame offset`. Edit y Color no muestran el error |
 | El Z va desfasado un frame | Que `Frame offset` sea 1 |
 | Dice que los EXR son de otro proceso | Cambiaste los ajustes: activa `Overwrite` o elige otro `Z file` |

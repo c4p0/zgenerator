@@ -187,10 +187,24 @@ static void setup() {
     the_host = {(OfxPropertySetHandle)&host_props, suite};
 }
 
+// With an argument, the plugin is that file, loaded as the hosts do.
+static OfxPlugin *load_plugin(int argc, char **argv) {
+#ifdef _WIN32
+    if (argc > 1) {
+        HMODULE file = LoadLibraryW(wide(argv[1]).c_str());
+        if (!file) return nullptr;
+        return reinterpret_cast<OfxPlugin *(*)(int)>(reinterpret_cast<void *>(GetProcAddress(file, "OfxGetPlugin")))(0);
+    }
+#endif
+    (void)argc, (void)argv;
+    return OfxGetPlugin(0);
+}
+
 // One command per line, with tab separated fields. One answer per line.
-int main() {
+int main(int argc, char **argv) {
     setup();
-    OfxPlugin *p = OfxGetPlugin(0);
+    OfxPlugin *p = load_plugin(argc, argv);
+    if (!p) return 2;
     p->setHost(&the_host);
     Effect fxi;
     auto call = [&](const char *action, Props *in = nullptr, Props *out = nullptr) {

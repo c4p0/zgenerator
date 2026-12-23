@@ -64,10 +64,11 @@ EOF
     windres launcher.rc -O coff -o launcher.res
     flags="-std=c11 -O2 -Wall -Wextra -Werror -municode -static -s"
     # shellcheck disable=SC2086
-    gcc $flags -o console.exe launcher.c launcher.res
+    gcc $flags -o console.exe launcher.c launcher.res -lshell32 -lole32
     # shellcheck disable=SC2086
-    gcc $flags -DWINDOW -mwindows -o window.exe launcher.c launcher.res
+    gcc $flags -DWINDOW -mwindows -o window.exe launcher.c launcher.res -lshell32 -lole32
 )
+ofx/build-windows.sh "$APP/ofx"
 for name in zgen zgen-view zgen-queue zgen-setup; do cp "$WORK/console.exe" "$APP/bin/$name.exe"; done
 cp "$WORK/window.exe" "$APP/bin/zgen-gui.exe"
 

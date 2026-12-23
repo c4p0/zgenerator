@@ -19,6 +19,8 @@
 #define _WIN32_WINNT 0x0A00
 #endif
 #include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
@@ -186,6 +188,52 @@ static int install(void) {
     return 0;
 }
 
+// The folder where all the hosts look for OpenFX plugins needs an administrator.
+static int plugin(const wchar_t *option) {
+    wchar_t self[SIZE], plugins[MAX_PATH], from[SIZE], to[SIZE], old[SIZE];
+    if (!IsUserAnAdmin()) {
+        GetModuleFileNameW(NULL, self, SIZE);
+        SHELLEXECUTEINFOW e = {0};
+        e.cbSize = sizeof e;
+        e.fMask = SEE_MASK_NOCLOSEPROCESS;
+        e.lpVerb = L"runas";
+        e.lpFile = self;
+        e.lpParameters = option;
+        e.nShow = SW_HIDE;
+        DWORD code = 1;
+        if (ShellExecuteExW(&e) && e.hProcess) {
+            WaitForSingleObject(e.hProcess, INFINITE);
+            GetExitCodeProcess(e.hProcess, &code);
+            CloseHandle(e.hProcess);
+        }
+        say(code ? L"Error: the OpenFX plugin was not changed\n" : L"Done. Restart the programs that use OpenFX plugins\n");
+        return code != 0;
+    }
+    if (FAILED(SHGetFolderPathW(NULL, CSIDL_PROGRAM_FILES_COMMON, NULL, 0, plugins))) return 1;
+    // One level at a time. ZGen.ofx.bundle is only ours; the ones above are shared.
+    const wchar_t *folders[] = {L"\\OFX", L"\\Plugins", L"\\ZGen.ofx.bundle", L"\\Contents", L"\\Win64"};
+    _snwprintf(to, SIZE - 1, L"%ls", plugins);
+    int remove = !wcscmp(option, L"--remove-ofx");
+    for (int i = 0; i < 5; i++) {
+        wcscat(to, folders[i]);
+        if (!remove) CreateDirectoryW(to, NULL);
+    }
+    join(from, app, L"ofx\\ZGen.ofx.bundle\\Contents\\Win64\\ZGen.ofx");
+    join(self, to, L"ZGen.ofx");
+    join(old, to, L"ZGen.ofx.old");
+    DeleteFileW(old);
+    if (!DeleteFileW(self) && exists(self)) {  // in use by a host: it can be renamed, and goes away on restart
+        if (!MoveFileExW(self, old, MOVEFILE_REPLACE_EXISTING)) return 1;
+        MoveFileExW(old, NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
+    }
+    if (!remove) return !CopyFileW(from, self, FALSE);
+    for (int i = 0; i < 3; i++) {
+        RemoveDirectoryW(to);
+        *wcsrchr(to, L'\\') = 0;
+    }
+    return 0;
+}
+
 static int setup(int ask) {
     wchar_t text[SIZE];
     if (ready()) {
@@ -255,6 +303,7 @@ static int launch(void) {
     join(data, path, L"zgenerator");
     SetConsoleCtrlHandler(ignore, TRUE);
     const wchar_t *args = arguments();
+    SetDllDirectoryW(NULL);  // inherited: the libraries of a host, such as Resolve, are not for Python
     SetEnvironmentVariableW(L"PYTHONPATH", NULL);
     SetEnvironmentVariableW(L"PYTHONHOME", NULL);
 
@@ -277,8 +326,9 @@ static int launch(void) {
             fgetws(path, 16, stdin);
             return 1;
         }
+        if (!wcscmp(args, L"--ofx") || !wcscmp(args, L"--remove-ofx")) return plugin(args);
         if (*args && wcsncmp(args, L"--yes", 5)) {
-            say(L"usage: zgen-setup [--yes | --remove]\n");
+            say(L"usage: zgen-setup [--yes | --remove | --ofx | --remove-ofx]\n");
             return 2;
         }
         return setup(!*args);

@@ -54,6 +54,12 @@ jobs:
         run: brew install ffmpeg
       - run: pipx install uv==0.12.15
       - run: uv sync --locked
+      - name: Prepare the tests of the OpenFX plugin (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          ofx/zlib.sh /d/zlib
+          echo "ZLIB=D:/zlib" >> "$GITHUB_ENV"
       - run: uv run --no-sync pytest -q -ra
 
   windows:
@@ -71,8 +77,17 @@ jobs:
           path: dist/*.exe
       - name: Install the package
         timeout-minutes: 10
-        run: MSYS2_ARG_CONV_EXCL='*' dist/*.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=install.log || { cat install.log; exit 1; }
+        run: MSYS2_ARG_CONV_EXCL='*' dist/*.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=path,ofx /LOG=install.log || { cat install.log; exit 1; }
       - run: packaging/smoke-test.sh "$(cygpath "$LOCALAPPDATA")/Programs/zgenerator/bin" smoke
+      - name: Load the installed OpenFX plugin and click its buttons
+        run: |
+          ofx/zlib.sh /d/zlib
+          g++ -std=c++17 -static -I ofx/include -I /d/zlib tests/ofx_host.cpp /d/zlib/libz.a -o host.exe
+          "$(cygpath "$LOCALAPPDATA")/Programs/zgenerator/tools/ffmpeg" -v error -y -f lavfi -i testsrc2=s=320x180:r=24 -frames:v 4 D:/shot.mov
+          printf 'set\tsource\tD:/shot.mov\nclick\tgenerate\nclick\tqueue\nget\tstatus\n' > commands.txt
+          ./host.exe "C:/Program Files/Common Files/OFX/Plugins/ZGen.ofx.bundle/Contents/Win64/ZGen.ofx" < commands.txt | tee answers.txt
+          grep "No supported GPU" answers.txt
+          grep "In the queue" answers.txt
       - name: Remove the package
         run: |
           cd "$(cygpath "$LOCALAPPDATA")/Programs/zgenerator"
@@ -81,6 +96,7 @@ jobs:
           sleep 20
           test ! -e "$(cygpath "$LOCALAPPDATA")/Programs/zgenerator/bin"
           test ! -e "$(cygpath "$LOCALAPPDATA")/zgenerator/venv"
+          test ! -e "/c/Program Files/Common Files/OFX/Plugins/ZGen.ofx.bundle"
 
   macos:
     runs-on: macos-15

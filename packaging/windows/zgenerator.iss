@@ -35,12 +35,17 @@ en.Path=Add zgen to the PATH, to use it in any terminal
 es.Path=Añadir zgen al PATH, para usarlo en cualquier terminal
 en.Desktop=Create a desktop icon
 es.Desktop=Crear un icono en el escritorio
+en.Ofx=OpenFX plugin for DaVinci Resolve and other programs (asks for administrator permission)
+es.Ofx=Plugin OpenFX para DaVinci Resolve y otros programas (pide permiso de administrador)
+en.OfxFailed=zgenerator is installed, but the OpenFX plugin is not. To try again, run in a terminal: zgen-setup --ofx
+es.OfxFailed=zgenerator está instalado, pero el plugin OpenFX no. Para intentarlo otra vez, ejecuta en una terminal: zgen-setup --ofx
 en.Open=Open zgenerator (the first time it downloads about 4 GB)
 es.Open=Abrir zgenerator (la primera vez descarga unos 4 GB)
 
 [Tasks]
 Name: "path"; Description: "{cm:Path}"
 Name: "desktop"; Description: "{cm:Desktop}"; Flags: unchecked
+Name: "ofx"; Description: "{cm:Ofx}"; Flags: unchecked
 
 [InstallDelete]
 ; Files of an older version that no longer exist must not remain.
@@ -94,12 +99,24 @@ begin
   if New <> Old then RegWriteExpandStringValue(HKCU, 'Environment', 'Path', New);
 end;
 
+function Plugin(Option: String): Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{app}\bin\zgen-setup.exe'), Option, '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssPostInstall then SetPath(WizardIsTaskSelected('path'));
+  if CurStep <> ssPostInstall then exit;
+  SetPath(WizardIsTaskSelected('path'));
+  if WizardIsTaskSelected('ofx') and not Plugin('--ofx') then
+    SuppressibleMsgBox(CustomMessage('OfxFailed'), mbError, MB_OK, IDOK);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  if (CurUninstallStep = usUninstall) and FileExists(ExpandConstant('{commoncf64}\OFX\Plugins\ZGen.ofx.bundle\Contents\Win64\ZGen.ofx')) then
+    Plugin('--remove-ofx');
   if CurUninstallStep = usPostUninstall then SetPath(False);
 end;

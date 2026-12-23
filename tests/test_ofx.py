@@ -19,15 +19,21 @@ from zgenerator import cli
 
 ROOT = Path(__file__).parents[1]
 CXX = shutil.which(os.environ.get("CXX", "g++"))
-pytestmark = pytest.mark.skipif(not CXX or sys.platform != "linux", reason="needs g++ in Linux")
+WIN = sys.platform == "win32"
+ZLIB = os.environ.get("ZLIB")  # in Windows: the folder made by ofx/zlib.sh
+D = "C:" if WIN else ""  # a full path needs it
+pytestmark = pytest.mark.skipif(
+    not CXX or not (sys.platform == "linux" or WIN and ZLIB), reason="needs g++, and in Windows $ZLIB"
+)
 
 
 @pytest.fixture(scope="session")
 def binary(tmp_path_factory):
-    exe = tmp_path_factory.mktemp("ofx") / "host"
+    exe = tmp_path_factory.mktemp("ofx") / ("host.exe" if WIN else "host")
     base = [CXX, "-std=c++17", "-O1", "-g", "-I", ROOT / "ofx/include", ROOT / "tests/ofx_host.cpp", "-o", exe]
     sanitizers = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
-    r = subprocess.run([*base, *sanitizers, "-lz", "-pthread"], capture_output=True, text=True)
+    options = ["-static", "-I", ZLIB, Path(ZLIB) / "libz.a"] if WIN else [*sanitizers, "-lz", "-pthread"]
+    r = subprocess.run([*base, *options], capture_output=True, text=True)
     if r.returncode and ("zlib.h" in r.stderr or "-lz" in r.stderr):
         pytest.skip("needs zlib1g-dev")
     assert r.returncode == 0, r.stderr
@@ -37,7 +43,7 @@ def binary(tmp_path_factory):
 class Host:
     def __init__(self, exe, **env):
         self.p = subprocess.Popen(
-            [exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env={**os.environ, **env}
+            [exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8", env={**os.environ, **env}
         )
 
     def __call__(self, *a):
@@ -226,16 +232,17 @@ def test_names(host, path, output, sequence, frame, monkeypatch):
 
 def test_arguments_are_valid_for_zgen(host, tmp_path):
     parse = lambda: cli.build_parser().parse_args([x for x in host("args") if x])  # noqa: E731
-    host.set(source="/s/-p.1001.png", output="/o/z.####.exr")
+    host.set(source=f"{D}/s/-p.1001.png", output=f"{D}/o/z.####.exr")
     a = parse()
-    assert (str(a.input), str(a.output), a.mode, a.frames, a.no_refine) == ("/s/-p.####.png", "/o/z.####.exr", "relative", None, False)
+    assert (Path(a.input), Path(a.output)) == (Path(f"{D}/s/-p.####.png"), Path(f"{D}/o/z.####.exr"))
+    assert (a.mode, a.frames, a.no_refine) == ("relative", None, False)
     assert not a.ref_distance
-    host.set(source="/s/a.mov", startFrame=5, useRange=1, firstFrame=3, lastFrame=12, mode=1, focal=35.5, refDistance=3.25)
-    host.set(refPoint=(960.5, 300), refFrame=2, matte="/m/m.0001.exr", matteOffset=-4, refine=0, half=1, overwrite=1)
+    host.set(source=f"{D}/s/a.mov", startFrame=5, useRange=1, firstFrame=3, lastFrame=12, mode=1, focal=35.5, refDistance=3.25)
+    host.set(refPoint=(960.5, 300), refFrame=2, matte=f"{D}/m/m.0001.exr", matteOffset=-4, refine=0, half=1, overwrite=1)
     host.set(cuts="auto", colorspace="ACEScg", allowMissing=1, size=700)
     a = parse()
     assert (a.start_frame, a.mode, a.focal_mm, a.sensor_mm, a.size) == (5, "metric", 35.5, 36, 700)
-    assert (str(a.matte), a.matte_offset, a.cuts, a.colorspace) == ("/m/m.####.exr", -4, "auto", "ACEScg")
+    assert (Path(a.matte), a.matte_offset, a.cuts, a.colorspace) == (Path(f"{D}/m/m.####.exr"), -4, "auto", "ACEScg")
     assert a.half and a.overwrite and a.allow_missing and a.no_refine
     words = host("args")
     assert "--frames=3-12" in words and "--ref-distance=2,960.5,300,3.25" in words
@@ -255,8 +262,30 @@ echo end >> "{log}"
 """
 
 
+FAKE_WINDOWS = """
+import os, signal, sys, time
+from zgenerator import system
+log = open(sys.argv[1], "w")
+def note(text): print(text, file=log, flush=True)
+def term(*_): note("term"); os._exit(143)
+signal.signal(signal.SIGTERM, term)
+system.listen()
+note("|".join(os.environ.get(k, "") for k in ("LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH", "OCIO")) + "|" + " ".join(sys.argv[2:]))
+if os.environ.get("FAIL"): print("Error: 100% wrong"); sys.exit(1)
+for i in (0, 50, 100): print(f"\\rWriting: {i:3d}%|#| 1/2", end="", file=sys.stderr, flush=True); time.sleep(0.2)
+for i in range(100 if os.environ.get("SLOW") else 0): time.sleep(0.1)
+note("end")
+"""
+
+
 @pytest.fixture
 def fake(tmp_path):
+    if WIN:
+        (tmp_path / "fake.py").write_text(FAKE_WINDOWS)
+        for name in ("zgen", "zgen-queue"):
+            (tmp_path / f"{name}.cmd").write_text(f'@"{sys.executable}" "{tmp_path}\\fake.py" "{tmp_path}\\{name}.log" %*\n')
+        config = r"C:\host\Resources\OpenColorIO-Configs\aces\config.ocio"
+        return dict(ZGEN_BIN=str(tmp_path / "zgen.cmd"), PYTHONHOME="C:/host", PYTHONPATH="C:/host", OCIO=config)
     for name in ("zgen", "zgen-queue"):
         f = tmp_path / name
         f.write_text(FAKE.format(log=tmp_path / f"{name}.log"))
@@ -267,35 +296,51 @@ def fake(tmp_path):
 
 def test_generate_progress_queue_and_environment(binary, fake, tmp_path):
     host = Host(binary, **fake)
-    host.set(source="/s/a.mov")
+    host.set(source=f"{D}/s/a.mov")
     assert host("click", "generate") == ["1", ""]
     first, last = (tmp_path / "zgen.log").read_text().splitlines()
-    assert first.startswith("||||/s/a.mov --output=/s/zgen/a_z.####.exr") and last == "end"
+    assert first.startswith(f"||||{D}/s/a.mov --output={D}/s/zgen/a_z.####.exr") and last == "end"
     assert host("get", "status")[0].startswith("Done")
     host("click", "queue")
-    assert (tmp_path / "zgen-queue.log").read_text().startswith("||||add -- /s/a.mov --output=")
+    assert (tmp_path / "zgen-queue.log").read_text().startswith(f"||||add -- {D}/s/a.mov --output=")
     assert "queue" in host("get", "status")[0]
     host.close()
 
 
 def test_cancel_and_errors(binary, fake, tmp_path):
     host = Host(binary, SLOW="1", **fake)
-    host.set(source="/s/a.mov")
+    host.set(source=f"{D}/s/a.mov")
     host("click", "generate", 3)
     assert (tmp_path / "zgen.log").read_text().splitlines()[1:] == ["term"]
     assert host("get", "status")[0].startswith("Cancelled")
     host.close()
     host = Host(binary, FAIL="1", **fake)
     assert "Choose" in host("click", "generate")[1]
-    host.set(source="/s/a.mov")
+    host.set(source=f"{D}/s/a.mov")
     assert host("click", "generate")[1] == "100% wrong"
     host.close()
     host = Host(binary, **{**fake, "ZGEN_BIN": "/nowhere/zgen"})
-    host.set(source="/s/a.mov")
+    host.set(source=f"{D}/s/a.mov")
     assert "/nowhere/zgen" in host("click", "generate")[1]
     host.close()
 
 
+def test_names_with_accents_and_spaces(host, tmp_path):
+    folder = tmp_path / "año 日本"
+    exr(folder / "z.0001.exr", plane())
+    host.set(output=folder / "z.####.exr")
+    np.testing.assert_array_equal(host.render(tmp_path / "o")[2][..., 0], plane())
+
+
+@pytest.mark.skipif(not WIN, reason="Windows only")
+def test_windows_paths(host):
+    host.set(source='"C:\\Users\\José\\a b.1001.png"')  # as copied from Explorer
+    assert host("args")[:2] == ["C:/Users/José/a b.####.png", "--output=C:/Users/José/zgen/a b_z.####.exr"]
+    host.set(source=r"\\server\shots\a.mov")
+    assert host("args")[0] == "//server/shots/a.mov"
+
+
+@pytest.mark.skipif(WIN, reason="Linux only")
 def test_build_script(tmp_path):
     r = subprocess.run([ROOT / "ofx/build.sh", tmp_path / "with space"], capture_output=True, text=True)
     if r.returncode and ("zlib.h" in r.stderr or "libz.a" in r.stderr):

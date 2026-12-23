@@ -15,6 +15,9 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#include <filesystem>
+#endif
 
 namespace zexr {
 
@@ -67,7 +70,11 @@ inline float half(uint16_t h) {
 }
 
 inline Plane read(const std::string &path, const std::string &channel = "Z") {
+#ifdef _WIN32  // the name is in UTF-8
+    std::ifstream f(std::filesystem::u8path(path), std::ios::binary);
+#else
     std::ifstream f(path, std::ios::binary);
+#endif
     if (!f) throw std::runtime_error("could not open the file");
     Reader in(std::vector<unsigned char>(std::istreambuf_iterator<char>(f), {}));
     if (in.get<uint32_t>() != 20000630) throw std::runtime_error("not an EXR");

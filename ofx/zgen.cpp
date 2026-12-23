@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Hector Capossiello
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// ZGen for OpenFX hosts (Natron, Nuke, Resolve...) on Linux. The buttons run `zgen` or `zgen-queue`
+// ZGen for OpenFX hosts (Natron, Nuke, Resolve...) on Linux and Windows. The buttons run `zgen` or `zgen-queue`
 // in another process; the image of the node is the Z that they write.
 
+#ifndef _WIN32
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
@@ -11,6 +12,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 #include <chrono>
 #include <cmath>
@@ -24,8 +26,11 @@
 #include "ofxMessage.h"
 #include "ofxProgress.h"
 #include "zexr.h"
-
+#ifdef _WIN32
+#include "win.h"
+#else
 extern char **environ;
+#endif
 
 namespace {
 
@@ -44,7 +49,24 @@ using Args = std::vector<std::string>;
 
 // --- Files ------------------------------------------------------------------------------------
 
+#ifndef _WIN32
 bool exists(const std::string &p) { return access(p.c_str(), F_OK) == 0; }
+bool is_absolute(const std::string &p) { return p[0] == '/'; }
+std::string clean_path(const std::string &p) { return p; }
+std::string installed_folder() { return "/usr/bin"; }
+
+bool file_info(const std::string &p, int64_t &mtime, int64_t &size) {
+    struct stat st;
+    if (stat(p.c_str(), &st) != 0) return false;
+    mtime = st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec, size = st.st_size;
+    return true;
+}
+
+std::string variable(const char *name) {
+    const char *v = getenv(name);
+    return v ? v : "";
+}
+#endif
 
 std::string lower(std::string s) {
     for (char &c : s)
@@ -135,9 +157,8 @@ Image load(const std::string &path) {
     };
     static std::mutex lock;
     static std::list<Entry> cache;
-    struct stat st;
-    if (stat(path.c_str(), &st) != 0) return nullptr;
-    const int64_t mtime = st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec, size = st.st_size;
+    int64_t mtime, size;
+    if (!file_info(path, mtime, size)) return nullptr;
     std::lock_guard<std::mutex> hold(lock);
     for (auto it = cache.begin(); it != cache.end(); ++it)
         if (it->path == path && it->mtime == mtime && it->size == size) {
@@ -181,10 +202,11 @@ struct Node {
         const size_t a = s.find_first_not_of(" \t\n"), b = s.find_last_not_of(" \t\n");
         return a == std::string::npos ? "" : s.substr(a, b - a + 1);
     }
-    std::string source() const { return as_sequence(text("source")); }
+    std::string path(const char *name) const { return as_sequence(clean_path(text(name))); }
+    std::string source() const { return path("source"); }
     std::string output() const {
-        const std::string typed = text("output"), from = source();
-        return !typed.empty() ? as_sequence(typed) : from.empty() ? "" : default_output(from);
+        const std::string typed = path("output"), from = source();
+        return !typed.empty() ? typed : from.empty() ? "" : default_output(from);
     }
     std::string result(double time) const {
         return frame_path(output(), int(std::lround(time)) + integer("frameOffset"));
@@ -208,13 +230,13 @@ std::string num(double v) {
 Args arguments(const Node &n) {
     const std::string source = n.source(), mode = MODES[std::clamp(n.integer("mode"), 0, 2)];
     if (source.empty()) throw Error("Choose the video or sequence in 'File'");
-    if (source[0] != '/') throw Error("'File' must be a full path: " + source);
-    if (n.output()[0] != '/') throw Error("'Z file' must be a full path: " + n.output());
+    if (!is_absolute(source)) throw Error("'File' must be a full path: " + source);
+    if (!is_absolute(n.output())) throw Error("'Z file' must be a full path: " + n.output());
     Args a = {source, "--output=" + n.output(), "--mode", mode};
     if (is_video(source)) a.push_back("--start-frame=" + std::to_string(n.integer("startFrame")));
     if (n.integer("useRange"))
         a.push_back("--frames=" + std::to_string(n.integer("firstFrame")) + "-" + std::to_string(n.integer("lastFrame")));
-    const std::string space = n.text("colorspace"), cuts = n.text("cuts"), matte = as_sequence(n.text("matte"));
+    const std::string space = n.text("colorspace"), cuts = n.text("cuts"), matte = n.path("matte");
     a.push_back("--colorspace=" + (space.empty() ? "auto" : space));
     a.push_back("--cuts=" + (cuts.empty() ? "none" : cuts));
     a.push_back("--size=" + std::to_string(n.integer("size")));
@@ -245,18 +267,24 @@ Args arguments(const Node &n) {
 std::string bundle;  // .../ZGen.ofx.bundle
 
 std::string program(const std::string &name) {
-    if (const char *env = getenv("ZGEN_BIN")) {
-        const std::string p = env;
-        return name == "zgen" ? p : p.substr(0, p.rfind('/') + 1) + name;
+    const std::string chosen = clean_path(variable("ZGEN_BIN"));
+    std::string folder, end;
+    if (!chosen.empty()) {
+        folder = chosen.substr(0, chosen.rfind('/') + 1), end = extension(chosen);
+    } else {
+        std::ifstream f(bundle + "/Contents/Resources/zgen_folder");  // written by build.sh in the source code
+        if (!std::getline(f, folder) || folder.empty()) folder = installed_folder();
+        folder += "/";
+#ifdef _WIN32
+        end = ".exe";
+#endif
     }
-    std::string folder;  // written by build.sh when it is used from the source code
-    std::ifstream f(bundle + "/Contents/Resources/zgen_folder");
-    if (!std::getline(f, folder) || folder.empty()) folder = "/usr/bin";
-    const std::string p = folder + "/" + name;
+    const std::string p = name == "zgen" && !chosen.empty() ? chosen : folder + name + end;
     if (!exists(p)) throw Error(p + " not found. Install zgenerator, or set ZGEN_BIN to the path of zgen");
     return p;
 }
 
+#ifndef _WIN32
 // Without the host's libraries, Python and OCIO config, which would break zgen's.
 std::vector<char *> environment() {
     std::vector<char *> env;
@@ -324,6 +352,7 @@ template <class F> int run(const std::string &exe, const Args &args, std::string
     while (waitpid(pid, &code, 0) < 0 && errno == EINTR) {}
     return cancelled ? -1 : WIFEXITED(code) ? WEXITSTATUS(code) : 128 + WTERMSIG(code);
 }
+#endif
 
 // Last line that explains the error.
 std::string reason(const std::string &out, int code) {
@@ -764,6 +793,10 @@ OfxPlugin plugin = {kOfxImageEffectPluginApi, 1, "com.github.c4p0.zgenerator", 1
 
 }  // namespace
 
+#ifdef _WIN32
+#define EXPORT extern "C" __declspec(dllexport)
+#else
 #define EXPORT extern "C" __attribute__((visibility("default")))
+#endif
 EXPORT int OfxGetNumberOfPlugins(void) { return 1; }
 EXPORT OfxPlugin *OfxGetPlugin(int i) { return i == 0 ? &plugin : nullptr; }
