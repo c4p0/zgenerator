@@ -64,9 +64,6 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      - name: Install Inno Setup
-        timeout-minutes: 10
-        run: choco install innosetup -y --no-progress
       - run: packaging/windows/build.sh
       - uses: actions/upload-artifact@v7
         with:

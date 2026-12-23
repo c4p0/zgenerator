@@ -8,8 +8,12 @@
 //   APP\bin\zgen*.exe  this program       APP\tools  uv, ffmpeg and ffprobe
 //   APP\src            the Python code    APP\deps.sha256  identifies the versions of uv.lock
 
+#ifndef UNICODE
 #define UNICODE
+#endif
+#ifndef _UNICODE
 #define _UNICODE
+#endif
 #define WIN32_LEAN_AND_MEAN
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
@@ -47,8 +51,9 @@ static BOOL WINAPI ignore(DWORD event) {
 
 // Runs a command and waits. The child cannot outlive this process.
 static int run(wchar_t *command, const wchar_t *folder) {
-    STARTUPINFOW start = {sizeof start};
+    STARTUPINFOW start = {0};
     PROCESS_INFORMATION p;
+    start.cb = sizeof start;
     start.dwFlags = STARTF_USESTDHANDLES;
     DWORD which[] = {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
     HANDLE *handles[] = {&start.hStdInput, &start.hStdOutput, &start.hStdError};
@@ -203,8 +208,9 @@ static const wchar_t *arguments(void) {
 
 static int start(const wchar_t *file, const wchar_t *args, DWORD flags) {
     wchar_t command[SIZE];
-    STARTUPINFOW s = {sizeof s};
+    STARTUPINFOW s = {0};
     PROCESS_INFORMATION p;
+    s.cb = sizeof s;
     _snwprintf(command, SIZE - 1, L"\"%ls\\bin\\%ls\" %ls", app, file, args);
     command[SIZE - 1] = 0;
     if (!CreateProcessW(NULL, command, NULL, NULL, FALSE, flags, NULL, NULL, &s, &p)) return 1;

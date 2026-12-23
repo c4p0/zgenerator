@@ -29,7 +29,11 @@ the defocus are only an illustration: zgenerator generates the Z, and the effect
 
 ## Installation
 
-Linux and an NVIDIA GPU with 6 GB of free VRAM (recommended).
+- Linux or Windows 10/11 (64-bit), with an NVIDIA GPU. 6 GB of free VRAM recommended.
+- macOS 15 or later, with Apple Silicon.
+
+The packages for Windows and macOS are in beta: please [report](https://github.com/c4p0/zgenerator/issues) what
+fails. The OpenFX plugin is only for Linux for now.
 
 ### Debian package
 
@@ -47,6 +51,23 @@ Your system's CUDA is not used or changed: PyTorch needs its own exact versions.
 `zgen-gui`, `zgen-view` and `zgen-queue`, without `uv run`.
 
 To uninstall: `zgen-setup --remove`, then `sudo apt remove zgenerator`.
+
+### Windows
+
+Download `zgenerator_*_windows_x64.exe` from [Releases](https://github.com/c4p0/zgenerator/releases) and open it. It is
+not signed yet, so Windows may show a warning: click *More info* and *Run anyway*. It does not need
+an administrator. The first time you open zgenerator it downloads PyTorch and CUDA: about 4 GB, and 8 GB on disk.
+
+To uninstall: *Settings > Apps*.
+
+### macOS
+
+Download `zgenerator_*_macos_arm64.dmg` from [Releases](https://github.com/c4p0/zgenerator/releases), open it and drag
+zgenerator to *Applications*. It is not signed by Apple yet, so the first time macOS blocks it: go to
+*System Settings > Privacy & Security* and click *Open Anyway*. Then it opens Terminal and downloads PyTorch.
+
+The commands are in `/Applications/zgenerator.app/Contents/Resources/bin`. To uninstall, run `zgen-setup --remove`
+from that folder and delete the app.
 
 ### From source
 
@@ -198,6 +219,9 @@ Add this to `~/.nuke/init.py` and restart Nuke:
 ```python
 nuke.pluginAddPath("/path/to/zgenerator/nuke")  # .deb: "/usr/lib/zgenerator/nuke"
 ```
+
+- Windows: `C:/Users/YOU/AppData/Local/Programs/zgenerator/nuke`
+- macOS: `/Applications/zgenerator.app/Contents/Resources/nuke`
 
 1. Select the plate's Read and create the node: Tab > `ZGen` (Nodes > zgenerator menu).
 2. Choose the mode and click **Generate Z**. Cancelling from the progress bar keeps the finished

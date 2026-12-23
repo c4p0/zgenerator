@@ -20,11 +20,21 @@ _spec = importlib.util.spec_from_file_location(
 )
 system = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(system)
-ZGEN = os.environ.get("ZGEN_BIN") or os.path.join(
-    ROOT, ".venv", *(("Scripts", "zgen.exe") if system.WINDOWS else ("bin", "zgen"))
-)
-if ROOT == "/usr/lib/zgenerator":  # installed from the .deb
-    ZGEN = os.environ.get("ZGEN_BIN") or "/usr/bin/zgen"
+
+
+def _find_zgen():
+    if os.environ.get("ZGEN_BIN"):
+        return os.environ["ZGEN_BIN"]
+    if ROOT == "/usr/lib/zgenerator":  # installed from the .deb
+        return "/usr/bin/zgen"
+    name = "zgen.exe" if system.WINDOWS else "zgen"
+    installed = os.path.join(ROOT, "bin", name)  # by the installer for Windows or the app for macOS
+    if os.path.exists(installed):
+        return installed
+    return os.path.join(ROOT, ".venv", "Scripts" if system.WINDOWS else "bin", name)
+
+
+ZGEN = _find_zgen()
 ZGEN_QUEUE = os.path.join(os.path.dirname(ZGEN), "zgen-queue" + os.path.splitext(ZGEN)[1])
 MOVIES = (".mov", ".mp4", ".mkv", ".avi", ".mxf", ".webm", ".m4v", ".mpg", ".mpeg", ".ts")
 

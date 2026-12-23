@@ -24,13 +24,16 @@ download() { # URL SHA256 FILE
     curl -fsSL --retry 3 -o "$3" "$1"
     echo "$2 *$3" | sha256sum -c --quiet
 }
+extract() { # with the tar of Windows, since Git Bash may not have unzip
+    "$(cygpath "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$WORK/$1.zip")" -C "$(cygpath -w "$WORK/$1")"
+}
 download "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-x86_64-pc-windows-msvc.zip" \
     "$UV_SHA256" "$WORK/uv.zip"
-unzip -q "$WORK/uv.zip" -d "$WORK/uv"
+extract uv
 cp "$WORK/uv/uv.exe" "$APP/tools/"
 download "https://github.com/GyanD/codexffmpeg/releases/download/$FFMPEG_VERSION/ffmpeg-$FFMPEG_VERSION-essentials_build.zip" \
     "$FFMPEG_SHA256" "$WORK/ffmpeg.zip"
-unzip -q "$WORK/ffmpeg.zip" -d "$WORK/ffmpeg"
+extract ffmpeg
 cp "$WORK"/ffmpeg/*/bin/ffmpeg.exe "$WORK"/ffmpeg/*/bin/ffprobe.exe "$APP/tools/"
 cp "$WORK"/ffmpeg/*/LICENSE "$APP/tools/ffmpeg-LICENSE.txt"
 cp "$WORK"/ffmpeg/*/README.txt "$APP/tools/ffmpeg-README.txt"

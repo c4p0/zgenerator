@@ -30,7 +30,11 @@ y el desenfoque solo son ilustrativos: zgenerator genera el Z y el efecto se hac
 
 ## Instalación
 
-Linux y una GPU NVIDIA con 6 GB de VRAM libre (recomendado).
+- Linux o Windows 10/11 (64-bit), con una GPU NVIDIA. Se recomiendan 6 GB de VRAM libre.
+- macOS 15 o posterior, con Apple Silicon.
+
+Los paquetes para Windows y macOS están en beta: por favor, [informa](https://github.com/c4p0/zgenerator/issues) de lo
+que falle. El plugin OpenFX es solo para Linux por ahora.
 
 ### Paquete Debian
 
@@ -48,6 +52,23 @@ reutilizan. El CUDA de tu sistema no se usa ni se modifica: PyTorch necesita sus
 exactas. Los comandos son `zgen`, `zgen-gui`, `zgen-view` y `zgen-queue`, sin `uv run`.
 
 Para desinstalar: `zgen-setup --remove` y después `sudo apt remove zgenerator`.
+
+### Windows
+
+Descarga `zgenerator_*_windows_x64.exe` de [Releases](https://github.com/c4p0/zgenerator/releases) y ábrelo. Todavía no
+está firmado, así que Windows puede mostrar un aviso: pulsa *Más información* y *Ejecutar de todas formas*. No necesita
+administrador. La primera vez que abres zgenerator descarga PyTorch y CUDA: unos 4 GB, y 8 GB en disco.
+
+Para desinstalar: *Configuración > Aplicaciones*.
+
+### macOS
+
+Descarga `zgenerator_*_macos_arm64.dmg` de [Releases](https://github.com/c4p0/zgenerator/releases), ábrelo y arrastra
+zgenerator a *Aplicaciones*. Todavía no está firmado por Apple, así que la primera vez macOS lo bloquea: ve a
+*Ajustes del Sistema > Privacidad y seguridad* y pulsa *Abrir igualmente*. Después abre Terminal y descarga PyTorch.
+
+Los comandos están en `/Applications/zgenerator.app/Contents/Resources/bin`. Para desinstalar, ejecuta
+`zgen-setup --remove` desde esa carpeta y borra la app.
 
 ### Desde el código fuente
 
@@ -199,6 +220,9 @@ Añade esto a `~/.nuke/init.py` y reinicia Nuke:
 ```python
 nuke.pluginAddPath("/path/to/zgenerator/nuke")  # .deb: "/usr/lib/zgenerator/nuke"
 ```
+
+- Windows: `C:/Users/TÚ/AppData/Local/Programs/zgenerator/nuke`
+- macOS: `/Applications/zgenerator.app/Contents/Resources/nuke`
 
 1. Selecciona el Read del plano y crea el nodo: Tab > `ZGen` (menú Nodes > zgenerator).
 2. Elige el modo y pulsa **Generate Z**. Al cancelar desde la barra de progreso se conserva lo hecho;
