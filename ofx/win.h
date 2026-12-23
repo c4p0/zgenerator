@@ -4,8 +4,12 @@
 // What the plugin needs from Windows. The hosts give and take UTF-8; the system wants UTF-16.
 #pragma once
 
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 
 #include <cwchar>
