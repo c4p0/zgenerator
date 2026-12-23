@@ -61,11 +61,12 @@ class Cache:
         self.state = self._read_state()
         if not all(self._intact(name, *a) for name, a in arrays.items()):
             self.state = {}  # files damaged or deleted by hand: start again
+        self.rgb = self.disp = None
         try:
-            self.rgb, self.disp = (self._open(name, *a) for name, a in arrays.items())
+            self.rgb = self._open("rgb", *arrays["rgb"])
+            self.disp = self._open("disp", *arrays["disp"])
         except OSError as e:
             if not self.state:  # just created: do not leave it taking up disk space
-                self.rgb = self.disp = None
                 self.remove()
             self.close()
             need = n * h * w * 7 / 1e9
@@ -114,7 +115,11 @@ class Cache:
             return np.lib.format.open_memmap(path, mode="r+")
         array = np.lib.format.open_memmap(path, mode="w+", dtype=dtype, shape=shape)
         # Real allocation: if it does not fit it fails here, not with a SIGBUS halfway through.
-        system.allocate(path)
+        try:
+            system.allocate(path)
+        except OSError:
+            del array  # Windows does not delete a file in use
+            raise
         return array
 
     def save(self, **values) -> None:
@@ -129,7 +134,7 @@ class Cache:
         self.lock.close()
 
     def remove(self) -> None:
-        del self.rgb, self.disp
+        self.rgb = self.disp = None
         if system.WINDOWS:
             self.lock.close()  # an open file cannot be deleted
         for name in ("rgb.npy", "disp.npy", "state.json", "lock"):
@@ -630,6 +635,8 @@ def _preview(clip: Clip, cache: Cache, ranges, path: Path) -> None:
     except BaseException:
         proc.kill()
         proc.wait()
+        with contextlib.suppress(OSError):
+            proc.stdin.close()  # in Windows, `ffmpeg` may be a launcher of the real one, which ends with this
         system.unlink(tmp)
         raise
     if proc.wait() != 0:

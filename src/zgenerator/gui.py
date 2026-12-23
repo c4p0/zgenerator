@@ -39,7 +39,7 @@ from PySide6.QtWidgets import (
 from . import __version__, system
 from .media import MediaError, _ocio_config, open_clip, open_matte
 from .gui_queue import QueuePanel
-from .i18n import retranslate, set_language, system_language, tr, tr_error
+from .i18n import ES, retranslate, set_language, system_language, tr, tr_error
 from .jobs import PHASES, PROGRESS
 from .names import IMAGE_EXT, VIDEO_EXT, as_sequence, default_output, outputs_for
 from .viewer import _read_z, _small
@@ -577,7 +577,8 @@ class Window(QMainWindow):
             (button("Out", "Range end (O)", lambda: self._mark(1)), 44),
             (button("All", "Process the whole clip", self._clear_span), 56),
         ):
-            b.setMaximumWidth(max(width, b.fontMetrics().horizontalAdvance(b.text()) + 16))
+            text = max(b.fontMetrics().horizontalAdvance(t) for t in (b.text(), ES.get(b.text(), "")))
+            b.setMaximumWidth(max(width, text + 16))
         self.span_label = QLabel()
         controls.addWidget(self.span_label)
         controls.addStretch(1)
