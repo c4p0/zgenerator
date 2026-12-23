@@ -19,7 +19,8 @@ from . import cli
 
 def main() -> int:
     # If the queue is killed, this must not go on by itself with a shot that others may take.
-    ctypes.CDLL(None).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+    libc = ctypes.CDLL(None)
+    libc.prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
     from . import media, pipeline
 
     pipeline.KEEP = {}
@@ -35,6 +36,7 @@ def main() -> int:
                 traceback.print_exc()
                 print(f"Error: {type(e).__name__}: {e}", file=sys.stderr)
                 code = 1
+            libc.malloc_trim(0)  # 1 ms; otherwise up to 1.5 GB of RAM stay taken between shots
             print(f"\n@zgen-end {code}", flush=True)
             if code:
                 return code

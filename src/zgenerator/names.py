@@ -80,7 +80,7 @@ def discover(folder: Path) -> list[str]:
                 continue
             if ext in VIDEO_EXT:
                 found.append(os.path.join(root, name))
-            elif ext in IMAGE_EXT and (m := re.match(r"(.*?)(\d+)(\.[^.]+)\Z", name)):
+            elif ext in IMAGE_EXT and (m := re.match(r"(.*?)(\d+)(\.[^.]+)\Z", name, re.S)):
                 groups.setdefault((m[1], m[3]), []).append(m[2])
         for (prefix, suffix), numbers in groups.items():
             if len(numbers) > 1:  # a single image is a still, not a shot

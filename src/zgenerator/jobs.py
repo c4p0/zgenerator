@@ -20,6 +20,7 @@ Only the standard library is used here: listing or adding must not wait for PyTo
 from __future__ import annotations
 
 import argparse
+import contextlib
 import ctypes
 import fcntl
 import json
@@ -43,6 +44,7 @@ from .names import discover, outputs_for, split_pattern
 
 BEAT = 2.0  # seconds between signs of life
 STALE = 60.0  # seconds without them before taking a shot from another computer
+LOCK_STALE = 20.0  # the same, for the lock used when adding
 MAX_LOST = 3  # attempts that vanish without a result before giving up on a shot
 SERVE = [sys.executable, "-m", "zgenerator.serve"]
 PHASES = {"Reading": (0, 20), "Depth": (20, 25), "Writing": (45, 55)}
@@ -284,8 +286,47 @@ class Queue:
                {"name": j.name, "args": j.args, "order": j.order, "after": j.after,
                 "version": __version__})
 
+    @contextlib.contextmanager
+    def _exclusive(self):
+        """One change of outputs at a time among all computers: otherwise two could add the same one."""
+        self.dir.mkdir(parents=True, exist_ok=True)
+        lock, mine = self.dir / ".lock", uuid.uuid4().hex
+        seen, since = None, time.monotonic()
+        while True:
+            try:
+                lock.mkdir()
+                (lock / mine).touch()
+                break
+            except FileExistsError:
+                pass
+            try:
+                now = (lock.stat().st_ino, lock.stat().st_mtime_ns)
+            except FileNotFoundError:
+                continue
+            if now != seen:
+                seen, since = now, time.monotonic()
+            elif time.monotonic() - since > LOCK_STALE:  # its owner died
+                with contextlib.suppress(OSError):
+                    trash = self.dir / f".removed-{mine}"
+                    os.rename(lock, trash)
+                    shutil.rmtree(trash, ignore_errors=True)
+            time.sleep(0.05)
+        try:
+            yield lambda: os.utime(lock)
+        finally:
+            with contextlib.suppress(OSError):  # if someone took it, it is not empty
+                (lock / mine).unlink()
+                lock.rmdir()
+
     def add(self, shots: list[tuple[str, list[str]]]) -> list[Job]:
         """Adds (name, zgen arguments). All or none."""
+        try:
+            with self._exclusive() as alive:
+                return self._add(shots, alive)
+        except OSError as e:
+            raise QueueError(f"Could not write to the queue: {e}") from e
+
+    def _add(self, shots, alive) -> list[Job]:
         existing = self.jobs()
         active = [(j.name, _targets(j.args)) for j in existing if j.status in (PENDING, RUNNING)]
         order = max((j.order for j in existing), default=0.0)
@@ -301,14 +342,14 @@ class Queue:
             active.append((name, target))
             new.append(j)
         try:
-            self.dir.mkdir(parents=True, exist_ok=True)
             for j in new:
                 (self.dir / j.id).mkdir()
                 self._save(j)
-        except OSError as e:
+                alive()
+        except OSError:
             for j in new:
                 shutil.rmtree(self.dir / j.id, ignore_errors=True)
-            raise QueueError(f"Could not write to the queue: {e}") from e
+            raise
         return new
 
     def pause(self, on: bool) -> None:
@@ -326,34 +367,30 @@ class Queue:
         elif j.status == PENDING and (n := self.reserve(j)):
             _write(self.attempt_dir(j.id, n) / "result.json", {"status": CANCELLED})
 
+    def _check_free(self, j: Job, args: list[str]) -> None:
+        target = _targets(args)
+        for other in self.jobs():
+            if other.id != j.id and other.status in (PENDING, RUNNING) and _clash(target, _targets(other.args)):
+                raise QueueError(f"{j.name}: it would write the same files as '{other.name}', already in the queue")
+
     def retry(self, j: Job) -> None:
-        j = self.load(j.id) or j
-        if j.status in (FAILED, CANCELLED, DONE):
-            target = _targets(j.args)
-            for other in self.jobs():
-                if other.id != j.id and other.status in (PENDING, RUNNING):
-                    if _clash(target, _targets(other.args)):
-                        raise QueueError(
-                            f"{j.name}: it would write the same files as '{other.name}', already in the queue"
-                        )
-            j.after = j.attempt
-            self._save(j)
+        with self._exclusive():
+            j = self.load(j.id) or j
+            if j.status in (FAILED, CANCELLED, DONE):
+                self._check_free(j, j.args)
+                j.after = j.attempt
+                self._save(j)
 
     def replace(self, j: Job, args: list[str]) -> None:
         """New settings for a shot that is not running."""
         args = absolute(args)
-        j = self.load(j.id) or j
-        if j.status == RUNNING:
-            raise QueueError(f"{j.name} is running")
-        target = _targets(args)
-        for other in self.jobs():
-            if other.id != j.id and other.status in (PENDING, RUNNING):
-                if _clash(target, _targets(other.args)):
-                    raise QueueError(
-                        f"{j.name}: it would write the same files as '{other.name}', already in the queue"
-                    )
-        j.args, j.after = args, j.attempt
-        self._save(j)
+        with self._exclusive():
+            j = self.load(j.id) or j
+            if j.status == RUNNING:
+                raise QueueError(f"{j.name} is running")
+            self._check_free(j, args)
+            j.args, j.after = args, j.attempt
+            self._save(j)
 
     def remove(self, j: Job) -> None:
         """Only the entry: never the results nor the footage."""
@@ -671,13 +708,17 @@ class Runner:
 
     def __init__(self, q: Queue, devices: list[str], watch: bool = False, maps=(), log=print,
                  stale: float = STALE) -> None:
-        self.queue, self.keep, self.maps, self.log = q, watch, list(maps), log
+        self.queue, self.keep, self.maps, self._print = q, watch, list(maps), log
         self.stop, self.lock, self.watch = threading.Event(), threading.Lock(), Watch(stale)
         self.said: set[str] = set()
         self.counts = {DONE: 0, FAILED: 0, CANCELLED: 0}
         self.error = ""
         self.full = 0
         self.workers = [Worker(self, d) for d in devices]
+
+    def log(self, text: str) -> None:
+        with contextlib.suppress(OSError, ValueError):  # the terminal or the window was killed
+            self._print(text)
 
     def say_once(self, text: str) -> None:
         if text not in self.said:

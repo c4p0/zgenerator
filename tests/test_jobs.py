@@ -112,6 +112,43 @@ def test_paths_are_stored_absolute(tmp_path, monkeypatch):
     assert jobs._map_paths(["/ab/c"], [("/a", "/z")]) == ["/ab/c"]
 
 
+def test_two_computers_add_the_same_output_at_once(plate, tmp_path):
+    results = []
+
+    def add(i):
+        try:
+            jobs.Queue().add([(str(i), shot(plate, tmp_path / str(i % 5)))])
+            results.append(i % 5)
+        except jobs.QueueError:
+            pass
+
+    threads = [threading.Thread(target=add, args=(i,)) for i in range(40)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sorted(results) == [0, 1, 2, 3, 4] == sorted(int(Path(j.output).parent.name) for j in jobs.Queue().jobs())
+    assert not (jobs.Queue().dir / ".lock").exists()
+
+
+def test_lock_of_a_dead_computer_is_ignored(plate, tmp_path, monkeypatch):
+    monkeypatch.setattr(jobs, "LOCK_STALE", 0.3)
+    q = jobs.Queue()
+    (q.dir / ".lock").mkdir(parents=True)
+    (q.dir / ".lock/other").touch()
+    q.add([("a", shot(plate, tmp_path / "a"))])
+    assert states(q) == ["pending"] and sorted(os.listdir(q.dir)) == [q.jobs()[0].id]
+
+
+def test_terminal_closed_while_running(plate, tmp_path):
+    q = jobs.Queue()
+    q.add([(n, shot(plate, tmp_path / n)) for n in "ab"])
+
+    def broken(_):
+        raise BrokenPipeError
+
+    r = jobs.Runner(q, ["cpu"], log=broken)
+    assert r.run() == 0 and states(q) == ["done", "done"]
+
+
 def test_order(plate, tmp_path):
     q = jobs.Queue()
     q.add([(n, shot(plate, tmp_path / n)) for n in "abcde"])
@@ -275,18 +312,18 @@ def test_damaged_entries_do_not_break_the_queue(plate, tmp_path, text):
 def test_scan(tmp_path, capsys):
     d = tmp_path / "day"
     for name in ("a.mov", "a.mp4", "s/x.0001.exr", "s/x.0002.exr", "s/zgen/x_z.0001.exr", "s/zgen/x_z.0002.exr",
-                 "still1.png", ".hidden/b.mov", "._a.mov", "notes.txt", "take#2.mov"):
+                 "still1.png", ".hidden/b.mov", "._a.mov", "notes.txt", "take#2.mov", "new\nline/a\nb.1.png", "new\nline/a\nb.2.png"):
         (d / name).parent.mkdir(parents=True, exist_ok=True)
         (d / name).write_text("")
-    assert [os.path.relpath(p, d) for p in names.discover(d)] == ["a.mov", "a.mp4", "s/x.####.exr", "take#2.mov"]
+    assert [os.path.relpath(p, d) for p in names.discover(d)] == ["a.mov", "a.mp4", "new\nline/a\nb.#.png", "s/x.####.exr", "take#2.mov"]
     assert jobs.main(["scan", str(d), "--output-dir", str(tmp_path / "o"), "--", "--half"]) == 0
     outs = [os.path.relpath(j.output, tmp_path) for j in jobs.Queue().jobs()]
-    assert outs == ["o/a_z.####.exr", "o/a_mp4_z.####.exr", "o/s/x_z.####.exr", "o/take#2_z.####.exr"]
+    assert outs == ["o/a_z.####.exr", "o/a_mp4_z.####.exr", "o/new\nline/a\nb_z.####.exr", "o/s/x_z.####.exr", "o/take#2_z.####.exr"]
     assert names.split_pattern("take#2_z.####.exr") == ("take#2_z.", 4, ".exr")
     assert jobs.main(["scan", str(d / "none")]) == 1
     capsys.readouterr()
     assert jobs.main(["list", "--json"]) == 0
-    assert len(json.loads(capsys.readouterr().out)["shots"]) == 4
+    assert len(json.loads(capsys.readouterr().out)["shots"]) == 5
 
 
 def test_scan_skips_previous_results(plate, tmp_path):
