@@ -101,15 +101,15 @@ def create():
     add(nuke.Int_Knob("z_matte_offset", "matte offset"), "Matte frame minus plate frame")
     add(nuke.Boolean_Knob("z_overwrite", "overwrite existing EXRs"))
     add(nuke.Text_Knob("z_d3", ""))
+    # One per row: side by side, their text is cut in a narrow panel.
     add(nuke.PyScript_Knob("z_go", "Generate Z", "import zgen_nuke\nzgen_nuke.generate(nuke.thisNode())"))
     add(
         nuke.PyScript_Knob("z_queue", "Send to queue", "import zgen_nuke\nzgen_nuke.send_to_queue()"),
         "Adds it to the zgen queue without processing it now. With several ZGen nodes selected, all of them.\n"
         "It is processed with 'zgen-queue run' or from the zgen-gui window",
-        newline=False,
     )
     add(nuke.PyScript_Knob("z_load", "Load result", "import zgen_nuke\nzgen_nuke.load_result(nuke.thisNode())"),
-        "Reads the Z that the queue has already written", newline=False)
+        "Reads the Z that the queue has already written")
     add(nuke.Text_Knob("z_help", "", "Connect the plate's Read. Optional matte: name it below."))
     add(nuke.String_Knob("z_matte", "matte Read"), "Name of the Read node, e.g. Read2")
 
