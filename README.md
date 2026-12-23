@@ -1,5 +1,8 @@
 # zgenerator
 
+<a href="README.md"><img src="docs/en-on.svg" alt="English" height="32"></a>
+<a href="README.es.md"><img src="docs/es-off.svg" alt="Español" height="32"></a>
+
 Generates a Z channel (EXR, 32-bit float by default, channel `Z`) from a video or an image sequence.
 
 ## Installation
@@ -11,14 +14,15 @@ Linux and an NVIDIA GPU with 6 GB of free VRAM (recommended).
 Download the `.deb` from [Releases](https://github.com/c4p0/zgenerator/releases) and install it:
 
 ```bash
-sudo apt install ./zgenerator_0.4.6_amd64.deb
+sudo apt install ./zgenerator_0.4.7_amd64.deb
 zgen-setup
 ```
 
 `zgen-setup` downloads PyTorch, CUDA and other libraries for your user, in
 `~/.local/share/zgenerator`: about 4 GB to download and 8 GB on disk. It runs by itself the first
 time you open the app. Packages already in your [uv](https://docs.astral.sh/uv/) cache are reused.
-Your system's CUDA is not used or changed: PyTorch needs its own exact versions. The commands are `zgen`, `zgen-gui` and `zgen-view`, without `uv run`.
+Your system's CUDA is not used or changed: PyTorch needs its own exact versions. The commands are `zgen`,
+`zgen-gui`, `zgen-view` and `zgen-queue`, without `uv run`.
 
 To uninstall: `zgen-setup --remove`, then `sudo apt remove zgenerator`.
 
@@ -97,6 +101,8 @@ Matte and Output tabs on the right.
 2. Optional: mark the range with I / O.
 3. Click **Generate Z**. When it finishes, the RGB / Z wipe opens.
 
+- View > Language changes between English and Spanish at once. The first time it uses the system's
+  language. The web viewer has its own button. The console and the terminal are in English.
 - In metric or inverse mode, clicking in the viewer adds a measured distance.
 - The matte is shown in red over the shot: use it to check the offset.
 - Cancelling keeps the finished work; running again with the same settings resumes.
@@ -105,6 +111,56 @@ Matte and Output tabs on the right.
 - The settings of each shot are remembered: mode, camera, points, range, matte and output.
   File > Reset shot settings goes back to the defaults. *Overwrite existing EXRs* is never remembered.
 - F1 shows the shortcuts.
+
+## Processing queue
+
+Processes many shots one after another. If one fails, it is noted and the rest go on.
+
+In `zgen-gui`, the **Queue** tab at the bottom: *Add* takes the current shot, several files or a whole
+folder with its subfolders; you can also drop several files. Each shot keeps a copy of its settings:
+those saved for that shot or, if there are none, the current ones. *Selection* reorders, retries,
+cancels, removes or applies the current settings to several shots. Closing the window stops the work;
+the shots stay in the queue.
+
+From the terminal:
+
+```bash
+uv run zgen-queue add -- shot.mov -o out/shot.####.exr --mode metric --focal-mm 35 --sensor-mm 24.9
+uv run zgen-queue scan /shots/day1 --output-dir /shots/z -- --half    # every video and sequence
+uv run zgen-queue run                                                 # process
+uv run zgen-queue list
+uv run zgen-queue retry --failed
+```
+
+- What goes after `--` are the usual `zgen` options. Without `--output-dir`, each Z goes to a `zgen`
+  folder next to its shot.
+- Two shots that would write the same files are rejected when adding them. Existing EXRs of another
+  run are not replaced without `--overwrite`.
+- The queue is on disk: after a crash or a power cut, `run` continues where it was.
+- If a shot does not fit on the disk, the queue pauses: free space, then `retry --failed` and `resume`.
+- Also: `pause`, `resume`, `cancel`, `remove`, `move` and `log`. See `zgen-queue --help`.
+
+### Several GPUs
+
+`run` uses all of them, one shot per GPU. To choose: `--gpus 0,2`, or *Options* in the window. A single
+shot is not split between GPUs.
+
+### Several computers
+
+They share a folder (NFS, SMB...); no server is needed. On each computer:
+
+```bash
+uv run zgen-queue use /mnt/shared/zgen_queue
+uv run zgen-queue run --watch
+```
+
+- `--watch` waits for more shots when the queue is empty.
+- All of them must see the footage and the outputs under the same path. If not:
+  `run --map /mnt/shots=/media/shots`.
+- If a computer goes down, another one takes its shot after a minute and resumes it.
+- Use the same version of zgenerator and the same `$OCIO` on all of them: otherwise a half-done shot
+  cannot be resumed by another one.
+- `use` without a folder goes back to your private queue.
 
 ## Z inside the original EXR
 
@@ -125,6 +181,10 @@ nuke.pluginAddPath("/path/to/zgenerator/nuke")  # .deb: "/usr/lib/zgenerator/nuk
 2. Choose the mode and click **Generate Z**. Cancelling from the progress bar keeps the finished
    work; running again resumes.
 3. When it finishes, it creates a Read with the Z, joined to the plate with a Copy.
+
+**Send to queue** adds the shot to the [queue](#processing-queue) and leaves Nuke free. With several
+ZGen nodes selected, it sends all of them. The queue is processed from `zgen-gui` or with
+`zgen-queue run`; then **Load result** creates the Read and the Copy.
 
 - It processes the Read's file, not the nodes in between.
 - `measured point` and `distance m` are equivalent to `--ref-distance`; drag the point in the viewer.

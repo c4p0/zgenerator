@@ -580,7 +580,7 @@ class Worker(threading.Thread):
             args = _map_paths(j.args, self.runner.maps)
             if self.gpu == "cpu":
                 args.append("--device=cpu")
-            self.proc.stdin.write((json.dumps(args) + "\n").encode())
+            self.proc.stdin.write((json.dumps({"args": args, "maps": self.runner.maps}) + "\n").encode())
             self.proc.stdin.flush()
         except OSError as e:
             code, error = 1, f"Could not start zgen: {e}"

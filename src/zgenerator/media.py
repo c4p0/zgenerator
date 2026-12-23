@@ -38,6 +38,10 @@ def _every_frame() -> tuple[str, str]:
     return ("-fps_mode" if "-fps_mode" in text else "-vsync", "passthrough")
 
 
+# Start of the paths on this computer and in the queue, when they differ. Set by `serve`.
+ALIASES: list[tuple[str, str]] = []
+
+
 class MediaError(RuntimeError):
     """Input error with a message meant for the user."""
 
@@ -101,7 +105,7 @@ class Clip:
     def fingerprint(self) -> list:
         """Identifies the content: if a file changes, the cache is no longer valid."""
         srcs = self.files or [self.path]
-        stats = [(str(p.resolve()), p.stat().st_size, p.stat().st_mtime_ns) for p in srcs]
+        stats = [_identity(p) for p in srcs]
         # The same name may mean something else in another OCIO config.
         config = None if self.colorspace in ("srgb", "linear") else _ocio_config()
         return [stats, self.frames, self.skip, self.colorspace, self.exposure, config]
@@ -242,7 +246,7 @@ class Matte:
         return np.clip(px, 0, 1)
 
     def fingerprint(self) -> list:
-        stats = [(str(p.resolve()), p.stat().st_size, p.stat().st_mtime_ns) for p in self.files]
+        stats = [_identity(p) for p in self.files]
         return [stats, self.channel]
 
 
@@ -439,6 +443,20 @@ def _ocio_to_linear(rgb: np.ndarray, colorspace: str) -> np.ndarray:
     if dst.has_error:
         raise MediaError(f"Colorspace '{colorspace}': {dst.geterror()}")
     return dst.get_pixels(oiio.FLOAT)[0]
+
+
+def _identity(path: Path) -> tuple[str, int, int]:
+    """The same on every computer that shares the disks, so that any of them can resume a shot.
+
+    Links are not resolved: they may lead to a different folder on each one. Dates in microseconds:
+    network disks do not keep the nanoseconds.
+    """
+    name, info = os.path.abspath(path), path.stat()
+    for here, there in ALIASES:
+        if name.startswith(here.rstrip("/") + "/"):
+            name = there.rstrip("/") + name[len(here.rstrip("/")) :]
+            break
+    return name, info.st_size, info.st_mtime_ns // 1000
 
 
 def _ocio_config() -> str:

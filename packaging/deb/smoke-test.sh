@@ -23,9 +23,12 @@ zgen shot.mov -o "out/shot.####.exr" --device cpu --size 140 --half --preview ou
 zgen-view --help > /dev/null
 
 export ZGEN_QUEUE="$PWD/queue"
-zgen-queue scan . --output-dir batch -- --size 140
+mkdir -p day/sub
+cp shot.mov day/
+cp shot.mov day/sub/other.mov
+zgen-queue scan day --output-dir batch -- --size 140
 zgen-queue run --gpus cpu
-[ "$(find batch -name '*.exr' | wc -l)" -eq 8 ] # shot.mov and out/shot.mp4
+[ "$(find batch -name '*.exr' | wc -l)" -eq 8 ]
 zgen-queue list | grep -c done | grep -qx 2
 
 # timeout returns 124 if the window was still open, which is the right thing.

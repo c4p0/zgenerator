@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Hector Capossiello
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Child process of the queue: runs `zgen` for each line of arguments (JSON) that it receives.
+"""Child process of the queue: runs `zgen` for each line that it receives: {"args": [...], "maps": [...]}.
 
 PyTorch and the models stay loaded between shots. It ends at the first error, so that nothing
 damaged is carried over to the next shot.
@@ -20,13 +20,15 @@ from . import cli
 def main() -> int:
     # If the queue is killed, this must not go on by itself with a shot that others may take.
     ctypes.CDLL(None).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
-    from . import pipeline
+    from . import media, pipeline
 
     pipeline.KEEP = {}
     try:
         for line in sys.stdin:
             try:
-                code = cli.main(json.loads(line))
+                task = json.loads(line)
+                media.ALIASES = [(here, queued) for queued, here in task.get("maps", [])]
+                code = cli.main(task["args"])
             except SystemExit as e:
                 code = e.code if isinstance(e.code, int) else 1
             except Exception as e:  # noqa: BLE001  reported by the queue

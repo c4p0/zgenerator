@@ -188,6 +188,35 @@ def test_shot_of_a_dead_process_is_taken_again(plate, tmp_path):
     assert r.run() == 0 and states(q) == ["done"] and q.jobs()[0].attempt == 2
 
 
+@pytest.mark.parametrize("mapped", [True, False])
+def test_another_computer_resumes_with_other_paths(plate, tmp_path, mapped):
+    """The disks are mounted elsewhere, or their path is a link, and SMB rounds the dates to 100 ns."""
+    for f in plate.iterdir():
+        os.utime(f, ns=(0, 1_700_000_000_123_456_789))
+    pc = tmp_path / "pc"
+    pc.symlink_to(tmp_path)
+    q = jobs.Queue()
+    q.add([("a", shot(pc / "in", pc / "out"))])
+    assert runner(q).run() == 0
+    (tmp_path / "out/z.0002.exr").unlink()
+    if mapped:
+        maps = [(str(pc), str(tmp_path / "net"))]
+        (tmp_path / "net").symlink_to(tmp_path)
+    else:  # the same path leads to another real folder
+        (tmp_path / "disk").mkdir()
+        for name in ("in", "out"):
+            (tmp_path / name).rename(tmp_path / "disk" / name)
+        pc.unlink()
+        pc.symlink_to(tmp_path / "disk")
+        maps = []
+    for f in (pc / "in").iterdir():
+        os.utime(f, ns=(0, 1_700_000_000_123_456_700))
+    q.retry(q.jobs()[0])
+    r = runner(q, maps=maps)
+    assert r.run() == 0, r.lines
+    assert "Resuming: 1 of 4" in q.log_path(q.jobs()[0]).read_text()
+
+
 def test_shot_of_another_computer_waits_for_its_beat(plate, tmp_path):
     q = jobs.Queue()
     q.add([("a", shot(plate, tmp_path / "a"))])
@@ -258,6 +287,14 @@ def test_scan(tmp_path, capsys):
     capsys.readouterr()
     assert jobs.main(["list", "--json"]) == 0
     assert len(json.loads(capsys.readouterr().out)["shots"]) == 4
+
+
+def test_scan_skips_previous_results(plate, tmp_path):
+    out = tmp_path / "in/results"
+    runner_q = jobs.Queue()
+    runner_q.add([("a", shot(plate, out))])
+    assert runner(runner_q).run() == 0
+    assert names.discover(plate) == [str(plate / "p.#.png")]
 
 
 def test_chosen_folder(tmp_path, monkeypatch):

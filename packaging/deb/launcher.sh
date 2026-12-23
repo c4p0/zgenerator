@@ -131,7 +131,7 @@ if [ "$NAME" = zgen-setup ]; then
             rm -rf "$VENV" "$DATA/python" "$DATA/cache" "$DATA/pycache"
             rm -f "$STAMP" "$DATA/setup.lock"
             rmdir "$DATA" 2>/dev/null || true
-            echo "Removed. The models stay in ~/.cache/huggingface, and your uv cache is not touched."
+            echo "Removed. The models stay in ~/.cache/huggingface, and your uv cache and queue are not touched."
             ;;
         --gui) # opened in a terminal by zgen-gui
             shift

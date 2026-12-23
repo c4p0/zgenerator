@@ -55,6 +55,19 @@ def as_sequence(path: str) -> str:
     return str(p.with_name(f"{m[1]}{'#' * len(m[2])}{m[3]}"))
 
 
+def _is_result(path: str) -> bool:
+    """An EXR written by zgen, in whatever folder it is."""
+    import OpenImageIO as oiio
+
+    inp = oiio.ImageInput.open(path)
+    if inp is None:
+        oiio.geterror()  # damaged: it will be reported when processing it
+        return False
+    mode = inp.spec().getattribute("zgen:mode")
+    inp.close()
+    return mode is not None
+
+
 def discover(folder: Path) -> list[str]:
     """Videos and sequences of a folder and its subfolders. Skips hidden ones and zgen's results."""
     found = []
@@ -71,6 +84,8 @@ def discover(folder: Path) -> list[str]:
                 groups.setdefault((m[1], m[3]), []).append(m[2])
         for (prefix, suffix), numbers in groups.items():
             if len(numbers) > 1:  # a single image is a still, not a shot
+                if suffix.lower() == ".exr" and _is_result(os.path.join(root, prefix + numbers[0] + suffix)):
+                    continue
                 found.append(os.path.join(root, f"{prefix}{'#' * len(numbers[0])}{suffix}"))
     return sorted(found)
 
