@@ -1,0 +1,43 @@
+name: Bug report / Informe de error
+description: Something does not work. English or Spanish. / Algo no funciona. En inglés o español.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened? / ¿Qué pasó?
+      description: What you did, what you expected and what you got. / Qué hiciste, qué esperabas y qué obtuviste.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Error message or console text / Mensaje de error o texto de la consola
+      description: Check that it has no private paths or names. / Revisa que no tenga rutas ni nombres privados.
+      render: text
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where? / ¿Dónde?
+      options: [Installation / Instalación, zgen, zgen-gui, zgen-view, zgen-queue, Nuke, Natron, DaVinci Resolve, Other / Otro]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: zgenerator version / Versión de zgenerator
+      placeholder: 0.4.7
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Linux distribution, GPU and driver / Distribución, GPU y driver
+      placeholder: Debian 13, RTX 5070, driver 580
+    validations:
+      required: true
+  - type: input
+    id: footage
+    attributes:
+      label: Footage / Material
+      description: Format, codec, resolution and number of frames. / Formato, codec, resolución y número de frames.
