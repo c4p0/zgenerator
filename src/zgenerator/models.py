@@ -9,10 +9,12 @@ from collections.abc import Callable, Iterator
 
 import numpy as np
 import torch
-from huggingface_hub import hf_hub_download
+from huggingface_hub import hf_hub_download, try_to_load_from_cache
 
 VDA_REPO = "depth-anything/Video-Depth-Anything-Small"
 VDA_REV = "256875362cff76724b920335dfb4b29dd611f66e"
+VDA_FILE = "video_depth_anything_vits.pth"
+DA3_FILE = "model.safetensors"
 DA3_REPO = "depth-anything/DA3METRIC-LARGE"
 DA3_REV = "4010e39f3634a45bc60553321fb49fb760bd594e"
 
@@ -40,6 +42,12 @@ def _weights(repo: str, name: str, rev: str) -> str:
         ) from e
 
 
+def downloaded(metric: bool) -> bool:
+    """Whether the weights are already on disk."""
+    files = [(VDA_REPO, VDA_FILE, VDA_REV)] + [(DA3_REPO, DA3_FILE, DA3_REV)] * metric
+    return all(isinstance(try_to_load_from_cache(r, f, revision=v), str) for r, f, v in files)
+
+
 def model_size(width: int, height: int, short_side: int = 518) -> tuple[int, int]:
     """Working size (w, h): multiples of 14, with the area limited to that of 16:9."""
     ratio = max(width, height) / min(width, height)
@@ -65,7 +73,7 @@ def load_vda(device: str = "cuda") -> torch.nn.Module:
     from .vendor.video_depth_anything.video_depth import VideoDepthAnything
 
     net = VideoDepthAnything("vits", features=64, out_channels=[48, 96, 192, 384])
-    path = _weights(VDA_REPO, "video_depth_anything_vits.pth", VDA_REV)
+    path = _weights(VDA_REPO, VDA_FILE, VDA_REV)
     net.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
     return net.to(device).eval()
 
@@ -152,7 +160,7 @@ class MetricNet(torch.nn.Module):
 def load_metric(device: str = "cuda") -> MetricNet:
     from safetensors.torch import load_file
 
-    state = load_file(_weights(DA3_REPO, "model.safetensors", DA3_REV))
+    state = load_file(_weights(DA3_REPO, DA3_FILE, DA3_REV))
     net = MetricNet()
     net.load_state_dict({k.removeprefix("model."): v for k, v in state.items()})
     return net.to(device).eval()

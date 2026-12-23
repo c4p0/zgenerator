@@ -339,8 +339,28 @@ def run(clip: Clip, cfg: Settings, log=print) -> None:
         cache.close()
 
 
+class Nets:
+    """Models loaded in another thread while the footage is read."""
+
+    def __init__(self, cfg: Settings, ahead: bool) -> None:
+        # The metric one waits in RAM: in VRAM it would coincide with the other one's inference.
+        self.loaders = {"vda": lambda: models.load_vda(cfg.device)}
+        if cfg.mode != "relative":
+            self.loaders["metric"] = lambda: models.load_metric("cpu")
+        self.pool = ThreadPoolExecutor(1)
+        # Never while downloading: cancelling would have to wait until it ends.
+        self.jobs = {}
+        if ahead and models.downloaded(cfg.mode != "relative"):
+            self.jobs = {name: self.pool.submit(load) for name, load in self.loaders.items()}
+
+    def take(self, name: str) -> torch.nn.Module:
+        job = self.jobs.pop(name, None)
+        return job.result() if job else self.loaders[name]()
+
+
 def _process(clip: Clip, cfg: Settings, cache: Cache, outputs, todo, out_key: str, log) -> None:
     n, h, w = cache.disp.shape
+    nets = Nets(cfg, ahead=not cache.state.get("ingested"))
     if not cache.state.get("ingested"):
         to_display = clip.transform(cfg.device)
         for i, img in enumerate(tqdm(clip.read((w, h)), total=n, desc="Reading", unit="f")):
@@ -354,8 +374,8 @@ def _process(clip: Clip, cfg: Settings, cache: Cache, outputs, todo, out_key: st
         starts = ", ".join(str(clip.frames[a]) for a, _ in ranges[1:])
         log(f"{len(ranges)} shots; cuts at: {starts}. Scale is independent per shot.")
 
-    _infer(cache, ranges, cfg)
-    maps = _output_maps(clip, cache, ranges, cfg, w, log)
+    _infer(cache, ranges, cfg, nets)
+    maps = _output_maps(clip, cache, ranges, cfg, w, nets, log)
     _render(clip, cache, ranges, maps, outputs, todo, out_key, cfg)
     if cfg.preview:
         _preview(clip, cache, ranges, cfg.preview)
@@ -369,7 +389,7 @@ def _resize(x: torch.Tensor, h: int, w: int) -> torch.Tensor:
     return F.interpolate(x[None], size=(h, w), mode="bilinear", antialias=True)[0]
 
 
-def _infer(cache: Cache, ranges, cfg: Settings) -> None:
+def _infer(cache: Cache, ranges, cfg: Settings, nets: Nets) -> None:
     done = {tuple(r) for r in cache.state.get("shots", [])}
     pending = [r for r in ranges if r not in done]
     if not pending:
@@ -377,7 +397,7 @@ def _infer(cache: Cache, ranges, cfg: Settings) -> None:
     # Ranges that overlap earlier ones (different --cuts) are no longer valid.
     done = {d for d in done if d in ranges}
     cache.save(shots=sorted(done))
-    net = models.load_vda(cfg.device)
+    net = nets.take("vda")
     with tqdm(total=sum(b - a for a, b in pending), desc="Depth", unit="f") as bar:
         for a, b in pending:
             get = lambda i, a=a: cache.rgb[a + i]  # noqa: E731
@@ -391,7 +411,7 @@ def _infer(cache: Cache, ranges, cfg: Settings) -> None:
         torch.cuda.empty_cache()
 
 
-def _output_maps(clip: Clip, cache: Cache, ranges, cfg: Settings, w: int, log) -> list[dict]:
+def _output_maps(clip: Clip, cache: Cache, ranges, cfg: Settings, w: int, nets: Nets, log) -> list[dict]:
     """Per shot: how to map disparity to the output value. Never per frame."""
     if cfg.mode == "relative":
         maps = []
@@ -407,7 +427,7 @@ def _output_maps(clip: Clip, cache: Cache, ranges, cfg: Settings, w: int, log) -
         )
     # The focal length only multiplies the scale: with a measured distance its value is irrelevant.
     focal = cfg.focal_ratio or 1.0
-    net = models.load_metric(cfg.device)
+    net = nets.take("metric").to(cfg.device)
     maps = []
     for a, b in tqdm(ranges, desc="Metric scale", unit="shot"):
         idx = np.unique(np.linspace(a, b - 1, min(16, b - a)).round().astype(int))

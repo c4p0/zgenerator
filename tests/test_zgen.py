@@ -147,7 +147,7 @@ def test_metric_needs_focal(seq, tmp_path, capsys):
 
 @pytest.mark.parametrize("mode", ["metric", "inverse"])
 def test_metric_modes(seq, tmp_path, monkeypatch, mode):
-    monkeypatch.setattr(models, "load_metric", lambda device: None)
+    monkeypatch.setattr(models, "load_metric", lambda device: torch.nn.Identity())
 
     def fake_metric(net, rgb, focal, device):
         assert focal == pytest.approx(28 / 36 * rgb.shape[1])
@@ -341,7 +341,7 @@ def test_viewer(seq, tmp_path):
 @pytest.fixture
 def metric(monkeypatch):
     """Fake DA3: Z = 1/(0.1·x), proportional to the focal length like the real one."""
-    monkeypatch.setattr(models, "load_metric", lambda device: None)
+    monkeypatch.setattr(models, "load_metric", lambda device: torch.nn.Identity())
 
     def infer(net, rgb, focal, device):
         x = models._normalize(rgb[None], device)[0, 0] + 3.0

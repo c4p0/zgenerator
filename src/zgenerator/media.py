@@ -373,6 +373,8 @@ class DisplayTransform:
         if np.abs((linear @ matrix - want) * weight).max() < 2e-3:
             self.kind = "curve"
             self.curve = torch.from_numpy(curve.copy()).to(device)
+            # The curve already evaluated for each 16-bit value, for video.
+            self.curve16 = self._curve(torch.arange(65536, device=device).float() / 65535.0)
             self.matrix = torch.from_numpy(matrix.astype(np.float32)).to(device)
             return
         self.kind = "lut"
@@ -399,11 +401,19 @@ class DisplayTransform:
             )
         return self._convert(img)
 
+    def _curve(self, x: torch.Tensor) -> torch.Tensor:
+        pos = x.clamp(0, 1) * (len(self.curve) - 1)
+        i = pos.long().clamp_max(len(self.curve) - 2)
+        return torch.lerp(self.curve[i], self.curve[i + 1], pos - i)
+
     def _convert(self, img: np.ndarray) -> torch.Tensor:
         if img.dtype == np.uint16:
             # Torch barely supports uint16: upload as int16 and undo the sign.
             raw = torch.from_numpy(img.view(np.int16)).to(self.device)
-            x = (raw.int() & 0xFFFF).float() / 65535.0
+            raw = raw.int() & 0xFFFF
+            if self.kind == "curve":
+                return self._finish(self._tone(self.curve16[raw] @ self.matrix))
+            x = raw.float() / 65535.0
         else:
             x = torch.from_numpy(np.ascontiguousarray(img, np.float32)).to(self.device)
             x = torch.nan_to_num(x, nan=0.0, posinf=1e4, neginf=0.0)
@@ -413,13 +423,15 @@ class DisplayTransform:
             x = x.clamp_min(0)
             x = self._tone(torch.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4))
         elif self.kind == "curve":
-            pos = x.clamp(0, 1) * (len(self.curve) - 1)
-            i = pos.long().clamp_max(len(self.curve) - 2)
-            x = self._tone(torch.lerp(self.curve[i], self.curve[i + 1], pos - i) @ self.matrix)
+            x = self._tone(self._curve(x) @ self.matrix)
         elif self.kind == "lut":
             grid = x.clamp(0, 1).mul(2).sub(1)[None, None]
             x = F.grid_sample(self.lut, grid, mode="bilinear", align_corners=True)
             return x[0, :, 0].clamp(0, 1)
+        return self._finish(x)
+
+    @staticmethod
+    def _finish(x: torch.Tensor) -> torch.Tensor:
         return x.clamp(0, 1).permute(2, 0, 1).contiguous()
 
 
