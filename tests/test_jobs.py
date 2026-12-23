@@ -149,6 +149,16 @@ def test_terminal_closed_while_running(plate, tmp_path):
     assert r.run() == 0 and states(q) == ["done", "done"]
 
 
+def test_shot_from_a_newer_version(plate, tmp_path):
+    q = jobs.Queue()
+    q.add([("a", shot(plate, tmp_path / "a"))])
+    j = q.jobs()[0]
+    j.args.append("--option-of-the-future")
+    q._save(j)
+    runner(q).run()
+    assert "unrecognized arguments: --option-of-the-future" in q.jobs()[0].result["error"]
+
+
 def test_order(plate, tmp_path):
     q = jobs.Queue()
     q.add([(n, shot(plate, tmp_path / n)) for n in "abcde"])

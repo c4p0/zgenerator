@@ -479,6 +479,10 @@ class Window(QMainWindow):
         for act in self.languages.actions():
             act.setChecked(act.data() == self.language)
         retranslate(self)
+        # The width depends on the language and on the size of the system's font.
+        need = max(self.tabs.widget(i).widget().minimumSizeHint().width() for i in range(self.tabs.count()))
+        bar = self.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent)
+        self.side.setMinimumWidth(max(330, need + bar + 24))
         self.viewer.message = tr(self.viewer.message)
         self._describe()
         self._set_refs(self.refs)
@@ -814,7 +818,7 @@ class Window(QMainWindow):
         self.to_queue.setToolTip("With the current settings. The queue is in the tab at the bottom")
         self.to_queue.clicked.connect(self._to_queue)
         side = QWidget()
-        side.setMinimumWidth(330)
+        self.side = side
         col = QVBoxLayout(side)
         col.setContentsMargins(4, 0, 0, 0)
         col.addWidget(tabs, 1)

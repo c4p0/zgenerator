@@ -663,7 +663,7 @@ class Worker(threading.Thread):
             result["status"] = DONE
         else:
             self.stop_child()
-            found = [t[6:].strip() for t in tail if t.startswith("Error:")]
+            found = [t.split("rror:", 1)[1].strip() for t in tail if re.match(r"(zgen: e|E)rror:", t)]
             result |= {"status": FAILED, "error": found[-1] if found else error or f"zgen exited with code {code}"}
             if "Another zgen is already processing" in result["error"]:
                 # Started by hand, or by a computer that was taken for dead: wait for it to end.

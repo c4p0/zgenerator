@@ -89,7 +89,18 @@ def test_language_is_remembered(window):
         again.close()
 
 
-def test_texts_fit(window):
+@pytest.fixture(params=[1, 1.5])
+def font(request):
+    """The system may use larger letters."""
+    app = QApplication.instance() or QApplication([])
+    before, larger = app.font(), app.font()
+    larger.setPointSizeF(before.pointSizeF() * request.param)
+    app.setFont(larger)
+    yield
+    app.setFont(before)
+
+
+def test_texts_fit(font, window):
     """In both languages the panel is not wider than its minimum: nothing is cut or scrolls sideways."""
     for code in ("en", "es"):
         window.set_language(code)
