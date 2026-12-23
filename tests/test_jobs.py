@@ -265,7 +265,9 @@ def test_another_computer_resumes_with_other_paths(plate, tmp_path, mapped):
     assert "Resuming: 1 of 4" in q.log_path(q.jobs()[0]).read_text()
 
 
-def test_shot_of_another_computer_waits_for_its_beat(plate, tmp_path):
+def test_shot_of_another_computer_waits_for_its_beat(plate, tmp_path, monkeypatch):
+    now = [100.0]  # not the real clock: a busy computer sleeps longer
+    monkeypatch.setattr(jobs.time, "monotonic", lambda: now[0])
     q = jobs.Queue()
     q.add([("a", shot(plate, tmp_path / "a"))])
     j = q.jobs()[0]
@@ -274,12 +276,12 @@ def test_shot_of_another_computer_waits_for_its_beat(plate, tmp_path):
     jobs._write(beat, {"machine": "other", "count": 0})
     watch = jobs.Watch(stale=0.2)
     assert not watch.lost(q.jobs()[0])
-    time.sleep(0.15)
+    now[0] += 0.15
     jobs._write(beat, {"machine": "other", "count": 1})
     assert not watch.lost(q.jobs()[0])
-    time.sleep(0.15)
+    now[0] += 0.15
     assert not watch.lost(q.jobs()[0])
-    time.sleep(0.15)
+    now[0] += 0.15
     assert watch.lost(q.jobs()[0])
 
 
