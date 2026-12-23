@@ -192,3 +192,18 @@ def test_the_gpu_of_apple_gives_the_same_as_the_cpu():
     for a, b in zip(out["cpu"], out["mps"]):
         assert np.isfinite(b).all()
         assert np.abs(a - b).mean() <= 0.01 * max(np.ptp(a), 1e-6)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_visual_c_runtime_of_qt():
+    """A clean Windows has no msvcp140.dll, and PyTorch does not load without it."""
+    code = (
+        "import ctypes, zgenerator\n"
+        "k = ctypes.WinDLL('kernel32'); k.GetModuleHandleW.restype = ctypes.c_void_p\n"
+        "k.GetModuleFileNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint]\n"
+        "path = ctypes.create_unicode_buffer(1000)\n"
+        "k.GetModuleFileNameW(k.GetModuleHandleW('msvcp140.dll'), path, 1000); print(ascii(path.value))\n"
+        "import torch\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    assert "PySide6" in out

@@ -49,6 +49,19 @@ static BOOL WINAPI ignore(DWORD event) {
     return event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT;
 }
 
+// Without a console nobody would see why the window does not open: the errors go to a file.
+static int log_errors(wchar_t *path) {
+    HANDLE now = GetStdHandle(STD_ERROR_HANDLE);
+    if (now && now != INVALID_HANDLE_VALUE) return 0;
+    join(path, data, L"gui.log");
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    SetStdHandle(STD_OUTPUT_HANDLE, file);
+    SetStdHandle(STD_ERROR_HANDLE, file);
+    return 1;
+}
+
 // Runs a command and waits. The child cannot outlive this process.
 static int run(wchar_t *command, const wchar_t *folder) {
     STARTUPINFOW start = {0};
@@ -287,7 +300,13 @@ static int launch(void) {
                                                            : L"cli";
     _snwprintf(text, SIZE - 1, L"\"%ls\\venv\\Scripts\\%ls\" -m zgenerator.%ls %ls", data,
                gui ? L"pythonw.exe" : L"python.exe", module, args);
-    return run(text, NULL);
+    int logged = gui && log_errors(path);
+    int code = run(text, NULL);
+    if (code && logged) {
+        _snwprintf(text, SIZE - 1, L"zgenerator closed because of an error. The details are in:\n%ls", path);
+        MessageBoxW(NULL, text, L"zgenerator", MB_ICONERROR);
+    }
+    return code;
 }
 
 #ifdef WINDOW

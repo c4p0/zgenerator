@@ -1,11 +1,12 @@
 ; SPDX-FileCopyrightText: 2026 Hector Capossiello
 ; SPDX-License-Identifier: AGPL-3.0-only
-; Installer for Windows. Built by build.ps1, which defines Version and Stage.
+; Installer for Windows. Built by build.sh, which defines Version, Numbers and Stage.
 
 [Setup]
 AppId={{6D5E9E0B-6B1F-4C39-9C0E-5A0C0F6E3D51}
 AppName=zgenerator
 AppVersion={#Version}
+VersionInfoVersion={#Numbers}
 AppPublisher=Hector Capossiello
 AppPublisherURL=https://github.com/c4p0/zgenerator
 AppSupportURL=https://github.com/c4p0/zgenerator/issues
@@ -54,7 +55,9 @@ Name: "{autoprograms}\zgenerator"; Filename: "{app}\bin\zgen-gui.exe"; IconFilen
 Name: "{autodesktop}\zgenerator"; Filename: "{app}\bin\zgen-gui.exe"; IconFilename: "{app}\zgenerator.ico"; Tasks: desktop
 
 [Run]
-Filename: "{app}\bin\zgen-gui.exe"; Description: "{cm:Open}"; Flags: postinstall nowait skipifsilent unchecked
+; Through Explorer: what Setup starts inherits its protection against links (RedirectionGuard), and uv
+; could not install Python.
+Filename: "{win}\explorer.exe"; Parameters: """{app}\bin\zgen-gui.exe"""; Description: "{cm:Open}"; Flags: postinstall nowait skipifsilent unchecked
 
 [UninstallRun]
 Filename: "{app}\bin\zgen-setup.exe"; Parameters: "--remove"; Flags: runhidden; RunOnceId: "environment"

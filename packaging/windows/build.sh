@@ -75,6 +75,6 @@ for iscc in "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/c/Program Files/Inn
     "/c/Program Files (x86)/Inno Setup 7/ISCC.exe"; do
     [ -x "$iscc" ] && break
 done
-MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp "/DVersion=$VERSION" "/DStage=$(cygpath -w "$APP")" \
+MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp "/DVersion=$VERSION" "/DNumbers=$major.$minor.$patch.0" "/DStage=$(cygpath -w "$APP")" \
     "/O$(cygpath -w "$PWD/dist")" "$(cygpath -w "$PWD/packaging/windows/zgenerator.iss")"
 (cd dist && sha256sum "zgenerator_${VERSION}_windows_x64.exe")

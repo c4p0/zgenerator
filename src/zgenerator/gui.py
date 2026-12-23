@@ -26,8 +26,8 @@ import numpy as np
 import torch
 from PySide6.QtCore import QEvent, QPointF, QProcess, QProcessEnvironment, QRectF, QSettings
 from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QFontDatabase, QImage, QKeySequence
-from PySide6.QtGui import QPainter, QPalette, QPen, QShortcut
+from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QFontDatabase, QIcon, QImage
+from PySide6.QtGui import QKeySequence, QPainter, QPalette, QPen, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
     QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
@@ -466,7 +466,8 @@ class Window(QMainWindow):
         self._menus()
         self._sync()
         self.defaults = self._shot_state()
-        self.resize(1500, 1000)
+        screen = self.screen().availableGeometry().size()
+        self.resize(min(1500, screen.width() - 20), min(1000, screen.height() - 50))  # leaves room for the title
         if geometry := self.prefs.value("geometry"):
             self.restoreGeometry(geometry)
         self.log(f"zgenerator {__version__}")
@@ -1514,6 +1515,11 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("zgenerator")
     app.setDesktopFileName("zgenerator")
+    if system.WINDOWS:  # its own button in the taskbar, not the one of Python
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("c4p0.zgenerator")
+        app.setWindowIcon(QIcon(str(Path(__file__).parents[2] / "zgenerator.ico")))
     app.setStyle("Fusion")
     torch.set_num_threads(1)  # the viewer already spreads frames across threads
     window = Window()
