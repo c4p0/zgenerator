@@ -5,6 +5,10 @@
 
 Generates a Z channel (EXR, 32-bit float by default, channel `Z`) from a video or an image sequence.
 
+The web viewer, `zgen-view`, with a live-action shot:
+
+![Wipe between RGB and Z](docs/viewer-en.webp)
+
 ## Examples
 
 Original | Z (`relative` mode) | Fog added using the Z:
@@ -19,8 +23,8 @@ The window, with the queue running:
 
 ![Window of zgen-gui](docs/window-en.webp)
 
-Images from [Sintel](https://durian.blender.org) and [Big Buck Bunny](https://peach.blender.org),
-(c) Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), modified. The fog and
+Images from [Tears of Steel](https://mango.blender.org), [Sintel](https://durian.blender.org) and
+[Big Buck Bunny](https://peach.blender.org), (c) Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), modified. The fog and
 the defocus are only an illustration: zgenerator generates the Z, and the effect is done in your compositor.
 
 ## Installation
