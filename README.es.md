@@ -6,6 +6,24 @@
 Genera un canal Z (EXR, float de 32 bits por defecto, canal `Z`) a partir de un video o una secuencia
 de imágenes.
 
+## Ejemplos
+
+Original | Z (modo `relative`) | Niebla añadida con el Z:
+
+![Original, Z y niebla](docs/example-fog.webp)
+
+Original | Z | Fondo desenfocado con el Z:
+
+![Original, Z y desenfoque](docs/example-defocus.webp)
+
+La ventana, con la cola en marcha:
+
+![Ventana de zgen-gui](docs/window-es.webp)
+
+Imágenes de [Sintel](https://durian.blender.org) y [Big Buck Bunny](https://peach.blender.org),
+(c) Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), modificadas. La niebla
+y el desenfoque solo son ilustrativos: zgenerator genera el Z y el efecto se hace en tu programa de composición.
+
 ## Instalación
 
 Linux y una GPU NVIDIA con 6 GB de VRAM libre (recomendado).
