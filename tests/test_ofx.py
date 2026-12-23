@@ -159,6 +159,24 @@ def test_host_with_one_size_gets_the_z_scaled(host, tmp_path):
     status, rod, got = host.render(tmp_path / "o", size=(40, 20), multi=0)
     assert rod[0] == -1
     np.testing.assert_array_equal(got[..., 0], z.repeat(2, 0).repeat(2, 1))
+    for size, bands in (((40, 30), np.s_[5:25, :]), ((60, 20), np.s_[:, 10:50])):  # keeps the proportions
+        got = host.render(tmp_path / "o", size=size, multi=0)[2][..., 0]
+        np.testing.assert_array_equal(got[bands], z.repeat(2, 0).repeat(2, 1))
+        got[bands] = 0
+        assert (got == 0).all()
+
+
+def test_resolve(binary, tmp_path):
+    host = Host(binary, AS_RESOLVE="1")
+    host.set(output=tmp_path / "z.####.exr")
+    exr(tmp_path / "z.0001.exr", plane())
+    status, _, got = host.render(tmp_path / "o", multi=0)
+    assert status == 0
+    np.testing.assert_array_equal(got[..., 0], plane())
+    # After a failure it would go on with the Z of another frame.
+    status, _, got = host.render(tmp_path / "o", 2, multi=0)
+    assert status == 0 and (got == 0).all()
+    host.close()
 
 
 def test_source_rgb_with_z_in_alpha(host, tmp_path):

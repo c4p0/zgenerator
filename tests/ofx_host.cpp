@@ -205,6 +205,10 @@ int main() {
         for (int i = 0; i < 2; i++)
             if (Value *d = get((OfxPropertySetHandle)&x.props, kOfxParamPropDefault, i)) x.value[i] = *d;
 
+    if (call(kOfxActionCreateInstance) != kOfxStatOK) return 1;  // Resolve does not take the default reply
+    const bool resolve = std::getenv("AS_RESOLVE");
+    if (resolve) put((OfxPropertySetHandle)&host_props, kOfxPropName, 0, (const char *)"DaVinciResolve");
+
     std::string line;
     while (std::getline(std::cin, line)) {
         std::vector<std::string> a(1);
@@ -259,7 +263,7 @@ int main() {
                     put(q, kOfxImagePropRowBytes, 0, int((w * n + 3) * 4));
                     const int box[4] = {0, 0, w, h};
                     for (int i = 0; i < 4; i++) put(q, kOfxImagePropBounds, i, box[i]), put(q, kOfxImagePropRegionOfDefinition, i, box[i]);
-                    put(q, kOfxImageEffectPropComponents, 0, (const char *)(n == 4 ? kOfxImageComponentRGBA : n == 3 ? kOfxImageComponentRGB : kOfxImageComponentAlpha));
+                    put(q, kOfxImageEffectPropComponents, 0, (const char *)(resolve ? kOfxImageComponentNone : n == 4 ? kOfxImageComponentRGBA : n == 3 ? kOfxImageComponentRGB : kOfxImageComponentAlpha));
                     put(q, kOfxImageEffectPropPixelDepth, 0, (const char *)kOfxBitDepthFloat);
                 };
                 fill(fxi.clips[kOfxImageEffectOutputClipName], dst);

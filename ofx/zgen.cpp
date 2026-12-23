@@ -578,7 +578,16 @@ OfxStatus describe_in_context(OfxImageEffectHandle effect, OfxPropertySetHandle 
     return kOfxStatOK;
 }
 
-// Hosts such as Resolve give every image the size of the timeline: there the Z is scaled to fit.
+// When a render fails, the edit, color and deliver pages of Resolve go on, with the image of
+// another frame. Black can be seen; the Z of another frame cannot.
+bool hides_errors() {
+    char *name = nullptr;
+    props->propGetString(host->host, kOfxPropName, 0, &name);
+    return name && std::string(name).rfind("DaVinciResolve", 0) == 0;
+}
+
+// Hosts such as Resolve give every image the size of the timeline: there the Z is scaled
+// to fit, with bands if needed, as those hosts do with the shot.
 bool any_size() {
     int v = 0;
     props->propGetInt(host->host, kOfxImageEffectPropSupportsMultiResolution, 0, &v);
@@ -634,6 +643,9 @@ struct Pixels {
         props->propGetString(handle, kOfxImageEffectPropPixelDepth, 0, &depth);
         const std::string c = parts ? parts : "";
         channels = c == kOfxImageComponentRGBA ? 4 : c == kOfxImageComponentRGB ? 3 : c == kOfxImageComponentAlpha ? 1 : 0;
+        // To a generator, Resolve gives RGBA images that say they have no components.
+        const int width = box[2] - box[0];
+        if (c == kOfxImageComponentNone && width > 0 && row / width / int(sizeof(float)) == 4) channels = 4;
         if (!depth || std::string(depth) != kOfxBitDepthFloat) data = nullptr;
     }
     ~Pixels() {
@@ -665,9 +677,10 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle in) {
     }
     if (!z && n.integer("missing") == 0) {
         if (persistent) persistent->setPersistentMessage(effect, kOfxMessageError, nullptr, as_format(problem).c_str());
-        return kOfxStatFailed;
+        if (!hides_errors()) return kOfxStatFailed;
+    } else if (persistent) {
+        persistent->clearPersistentMessage(effect);
     }
-    if (persistent) persistent->clearPersistentMessage(effect);
 
     Pixels dst(effect, kOfxImageEffectOutputClipName, time);
     if (!dst.data || !dst.channels) return kOfxStatFailed;
@@ -677,8 +690,9 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle in) {
     // surfaces between the subject and the background.
     double kx = 1 / scale[0], ky = 1 / scale[1], x0 = 0, y0 = 0;
     if (z && !any_size() && dst.whole[2] > dst.whole[0] && dst.whole[3] > dst.whole[1]) {
-        kx = double(z->width) / (dst.whole[2] - dst.whole[0]), x0 = dst.whole[0];
-        ky = double(z->height) / (dst.whole[3] - dst.whole[1]), y0 = dst.whole[1];
+        const double w = dst.whole[2] - dst.whole[0], h = dst.whole[3] - dst.whole[1], par = pixel_aspect(effect);
+        ky = std::max(z->width / (w * par), z->height / h), kx = ky * par;
+        x0 = dst.whole[0] + (w - z->width / kx) / 2, y0 = dst.whole[1] + (h - z->height / ky) / 2;
     }
     for (int y = win[1]; y < win[3]; y++) {
         if (fx->abort(effect)) break;
@@ -733,6 +747,8 @@ OfxStatus entry(const char *action, const void *handle, OfxPropertySetHandle in,
         if (a == kOfxImageEffectActionGetClipPreferences) return preferences(out);
         if (a == kOfxActionDestroyInstance && effect == running) running = nullptr;
         if (a == kOfxActionInstanceChanged) return changed(effect, in);
+        // The edit and color pages of Resolve take the default reply as a failure here.
+        if (a == kOfxActionCreateInstance || a == kOfxActionDestroyInstance || a == kOfxActionUnload) return kOfxStatOK;
     } catch (const std::bad_alloc &) {
         return kOfxStatErrMemory;
     } catch (const std::exception &e) {

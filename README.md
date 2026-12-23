@@ -216,8 +216,7 @@ ZGen nodes selected, it sends all of them. The queue is processed from `zgen-gui
 ## From Natron and other OpenFX hosts
 
 An OpenFX plugin for Linux, `ZGenOFX`, generates the Z and outputs it as an image. Tested in Natron 2.5
-and 2.6 and in Nuke 17. In Nuke, the node of the previous section fits better. It is not tested in
-Resolve.
+and 2.6, in Nuke 17 and in DaVinci Resolve Studio 21. In Nuke, the node of the previous section fits better.
 
 The `.deb` installs it in `/usr/OFX/Plugins`. From source, build it (requires g++ and zlib1g-dev) and tell the
 host where it is:
@@ -244,6 +243,10 @@ zgen_natron.add_menu()
 - It processes the file, not the nodes in between.
 - In a proxy, the Z is not averaged: that would invent depths between the subject and the background.
 - `Frame offset` is for hosts whose shots do not start at the file's frame number.
+- In Resolve, it is in Effects > Open FX, as a filter for clips and nodes and as a generator, and in Fusion.
+  With videos, set `Frame offset` to 1, also in trimmed clips: Resolve counts from 0.
+- In Resolve, **Generate Z** shows no progress and cannot be cancelled: the window waits until it ends. For
+  long shots, use **Send to queue**. In the edit and color pages, frames without a Z are black, with no error.
 
 ## Behavior
 
