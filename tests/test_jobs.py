@@ -1,0 +1,277 @@
+# SPDX-FileCopyrightText: 2026 Hector Capossiello
+# SPDX-License-Identifier: AGPL-3.0-only
+"""The queue, with real child processes and a fake network."""
+
+import json
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+import OpenImageIO as oiio
+import pytest
+
+from zgenerator import jobs, names
+
+FAKE = str(Path(__file__).with_name("fake_serve.py"))
+CPU = ["--device", "cpu", "--size", "140"]
+
+
+@pytest.fixture(autouse=True)
+def fast(monkeypatch, tmp_path):
+    monkeypatch.setattr(jobs, "SERVE", [sys.executable, FAKE])
+    monkeypatch.setattr(jobs, "BEAT", 0.1)
+    (tmp_path / "run").mkdir()
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+
+
+@pytest.fixture
+def plate(tmp_path):
+    folder = tmp_path / "in"
+    folder.mkdir()
+    for f in range(1, 5):
+        assert oiio.ImageBuf(np.random.rand(36, 64, 3).astype(np.float32)).write(str(folder / f"p.{f}.png"), oiio.UINT8)
+    return folder
+
+
+def shot(plate, out, *args):
+    return [str(plate), "-o", str(out / "z.####.exr"), *CPU, *args]
+
+
+def runner(q, n=1, **k):
+    lines = []
+    r = jobs.Runner(q, ["cpu"] * n, log=lines.append, **k)
+    for i, w in enumerate(r.workers):
+        w.gpu = "cpu" if i == 0 else f"fake{i}"
+    r.lines = lines
+    return r
+
+
+def states(q):
+    return [j.status for j in q.jobs()]
+
+
+def test_batch_goes_on_after_a_failure(plate, tmp_path, monkeypatch):
+    q = jobs.Queue()
+    (plate / "bad.mov").write_text("x")
+    q.add([
+        ("a", shot(plate, tmp_path / "a")),
+        ("bad", [str(plate / "bad.mov"), "-o", str(tmp_path / "b/z.####.exr"), *CPU]),
+        ("c", shot(plate, tmp_path / "c", "--half")),
+    ])
+    r = runner(q)
+    assert r.run() == 1
+    assert states(q) == ["done", "failed", "done"]
+    assert "no video" in q.jobs()[1].result["error"]
+    assert all(len(list((tmp_path / d).glob("z*.exr"))) == 4 for d in "ac")
+    assert "64x36" in q.log_path(q.jobs()[0]).read_text()
+
+    (plate / "bad.mov").unlink()
+    assert jobs.main(["retry", "--failed"]) == 0 and states(q)[1] == "pending"
+    runner(q).run()
+    assert states(q)[1] == "failed" and "Does not exist" in q.jobs()[1].result["error"]
+    assert jobs.main(["remove", "--done"]) == 0 and states(q) == ["failed"]
+    assert len(list((tmp_path / "a").glob("z*.exr"))) == 4  # the results are not touched
+
+
+def test_same_files_are_rejected(plate, tmp_path):
+    q = jobs.Queue()
+    out = tmp_path / "o"
+    q.add([("a", shot(plate, out, "--frames", "1-2"))])
+    q.add([("b", shot(plate, out, "--frames", "3-4"))])  # another range of the same output
+    for args in (shot(plate, out), shot(plate, out, "--frames=2-3"),
+                 [str(plate), f"--out={out}/z.%04d.exr"], [str(plate), f"-o{out}/z.#.exr"]):
+        with pytest.raises(jobs.QueueError, match="same files"):
+            q.add([("c", args)])
+    with pytest.raises(jobs.QueueError, match="same files"):  # all or none
+        q.add([("d", shot(plate, tmp_path / "d")), ("e", shot(plate, tmp_path / "d"))])
+    assert len(q.jobs()) == 2
+    q.cancel(q.jobs()[0])
+    q.add([("c", shot(plate, out, "--frames=1-1"))])
+    with pytest.raises(jobs.QueueError, match="same files"):
+        q.retry(q.jobs()[0])
+
+
+@pytest.mark.parametrize("args", [[], ["x"], ["x", "-o", "y.####.exr", "--size", "9"], ["x", "-o", "y", "--mode", "z"]])
+def test_bad_options_are_rejected_when_adding(args, capsys):
+    assert jobs.main(["add", "--", *args]) == 1
+    assert "Error" in capsys.readouterr().err and jobs.Queue().jobs() == []
+
+
+def test_paths_are_stored_absolute(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    args = jobs.absolute(["a b.mov", "-o", "o/z.####.exr", "--matte", "m.#.png", "--matte-offset", "2", "--preview=p.mp4"])
+    t = str(tmp_path)
+    assert args == [f"{t}/a b.mov", f"--output={t}/o/z.####.exr", f"--matte={t}/m.#.png", "--matte-offset", "2",
+                    f"--preview={t}/p.mp4"]
+    assert jobs.absolute(args) == args
+    mapped = jobs._map_paths(args, [(t, "/net/x")])
+    assert mapped[0] == "/net/x/a b.mov" and mapped[1] == "--output=/net/x/o/z.####.exr"
+    assert jobs._map_paths(["/ab/c"], [("/a", "/z")]) == ["/ab/c"]
+
+
+def test_order(plate, tmp_path):
+    q = jobs.Queue()
+    q.add([(n, shot(plate, tmp_path / n)) for n in "abcde"])
+    order = lambda: "".join(j.name for j in q.jobs())  # noqa: E731
+    pick = lambda s: [j for j in q.jobs() if j.name in s]  # noqa: E731
+    for chosen, where, want in (
+        ("c", "up", "acbde"), ("ab", "down", "cdabe"),  # they move as a block
+        ("e", "top", "ecdab"), ("ec", "bottom", "dabec"), ("a", "up", "adbec"), ("c", "down", "adbec"),
+    ):
+        q.move(pick(chosen), where)
+        assert order() == want, (chosen, where)
+
+
+def test_each_shot_is_taken_once(plate, tmp_path):
+    q = jobs.Queue()
+    q.add([(str(i), shot(plate, tmp_path / str(i))) for i in range(30)])
+    taken, runners = [], [runner(jobs.Queue()) for _ in range(8)]
+
+    def work(r):
+        while got := r.take():
+            taken.append(got[0].name)
+            jobs._write(q.attempt_dir(got[0].id, got[1]) / "result.json", {"status": "done"})
+
+    threads = [threading.Thread(target=work, args=(r,)) for r in runners]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sorted(taken, key=int) == [str(i) for i in range(30)]
+
+
+def test_two_workers_share_the_queue(plate, tmp_path):
+    q = jobs.Queue()
+    q.add([(str(i), shot(plate, tmp_path / str(i))) for i in range(6)])
+    for j in q.jobs():
+        assert j.args[-1] == "140"
+    r = runner(q, 2)
+    assert r.run() == 0 and states(q) == ["done"] * 6
+    assert {j.where.split()[-1] for j in q.jobs()} == {"cpu", "fake1"}
+
+
+def test_cancel_and_stop(plate, tmp_path, monkeypatch):
+    monkeypatch.setattr(jobs, "SERVE", [sys.executable, FAKE, "30"])
+    q = jobs.Queue()
+    q.add([(n, shot(plate, tmp_path / n)) for n in "abc"])
+    q.cancel(q.jobs()[2])  # still waiting
+    r = runner(q)
+    t = threading.Thread(target=r.run)
+    t.start()
+
+    def wait(cond):
+        end = time.time() + 30
+        while not cond():
+            assert time.time() < end, (states(q), r.lines)
+            time.sleep(0.02)
+
+    wait(lambda: q.jobs()[0].percent >= 20)
+    with pytest.raises(jobs.QueueError, match="running"):
+        q.remove(q.jobs()[0])
+    q.cancel(q.jobs()[0])
+    wait(lambda: states(q) == ["cancelled", "running", "cancelled"])
+    r.stop.set()
+    t.join(30)
+    assert states(q) == ["cancelled", "pending", "cancelled"]  # what was stopped goes back to the queue
+
+
+def test_shot_of_a_dead_process_is_taken_again(plate, tmp_path):
+    q = jobs.Queue()
+    q.add([("a", shot(plate, tmp_path / "a"))])
+    j = q.jobs()[0]
+    n = q.reserve(j)
+    dead = jobs.identity() | {"pid": 2**22 + 5, "started": "1"}
+    jobs._write(q.attempt_dir(j.id, n) / "beat.json", dead)
+    assert states(q) == ["running"]
+    r = runner(q)
+    assert r.run() == 0 and states(q) == ["done"] and q.jobs()[0].attempt == 2
+
+
+def test_shot_of_another_computer_waits_for_its_beat(plate, tmp_path):
+    q = jobs.Queue()
+    q.add([("a", shot(plate, tmp_path / "a"))])
+    j = q.jobs()[0]
+    n = q.reserve(j)
+    beat = q.attempt_dir(j.id, n) / "beat.json"
+    jobs._write(beat, {"machine": "other", "count": 0})
+    watch = jobs.Watch(stale=0.2)
+    assert not watch.lost(q.jobs()[0])
+    time.sleep(0.15)
+    jobs._write(beat, {"machine": "other", "count": 1})
+    assert not watch.lost(q.jobs()[0])
+    time.sleep(0.15)
+    assert not watch.lost(q.jobs()[0])
+    time.sleep(0.15)
+    assert watch.lost(q.jobs()[0])
+
+
+def test_gives_up_on_a_shot_that_kills_the_computer(plate, tmp_path):
+    q = jobs.Queue()
+    q.add([("a", shot(plate, tmp_path / "a")), ("b", shot(plate, tmp_path / "b"))])
+    for _ in range(jobs.MAX_LOST):
+        j = q.jobs()[0]
+        n = q.reserve(j)
+        jobs._write(q.attempt_dir(j.id, n) / "beat.json", jobs.identity() | {"boot": "before"})
+    runner(q).run()
+    assert states(q) == ["failed", "done"] and "died 3 times" in q.jobs()[0].result["error"]
+    q.retry(q.jobs()[0])
+    runner(q).run()
+    assert states(q) == ["done", "done"]
+
+
+def test_full_disk_pauses_instead_of_failing_everything(plate, tmp_path, monkeypatch):
+    q = jobs.Queue()
+    q.add([(n, shot(plate, tmp_path / n)) for n in "abc"])
+    r = runner(q)
+    j, n = r.take()
+    r.ended({"status": "failed", "error": "Not enough disk space in /x: about 9.0 GB are needed and 1.0 GB are free"})
+    assert q.paused and r.take() is None and r.finished()
+    assert jobs.main(["resume"]) == 0 and r.take()[0].name == "b"
+
+
+@pytest.mark.parametrize("text", ["", "[]", "{", '{"args": 3}', '{"args": ["x"], "order": "a"}', '{"args": [1], "order": 1}'])
+def test_damaged_entries_do_not_break_the_queue(plate, tmp_path, text):
+    q = jobs.Queue()
+    q.add([("a", shot(plate, tmp_path / "a"))])
+    (q.dir / "x").mkdir()
+    (q.dir / "x/job.json").write_text(text)
+    (q.dir / "note.txt").write_text("mine")
+    q.reserve(q.jobs()[0])
+    (q.attempt_dir(q.jobs()[0].id, 1) / "beat.json").write_text(text)
+    assert len(q.jobs()) == 1 and q.jobs()[0].percent == 0
+    assert jobs.main(["list"]) == jobs.main(["list", "--json"]) == 0
+
+
+def test_scan(tmp_path, capsys):
+    d = tmp_path / "day"
+    for name in ("a.mov", "a.mp4", "s/x.0001.exr", "s/x.0002.exr", "s/zgen/x_z.0001.exr", "s/zgen/x_z.0002.exr",
+                 "still1.png", ".hidden/b.mov", "._a.mov", "notes.txt", "take#2.mov"):
+        (d / name).parent.mkdir(parents=True, exist_ok=True)
+        (d / name).write_text("")
+    assert [os.path.relpath(p, d) for p in names.discover(d)] == ["a.mov", "a.mp4", "s/x.####.exr", "take#2.mov"]
+    assert jobs.main(["scan", str(d), "--output-dir", str(tmp_path / "o"), "--", "--half"]) == 0
+    outs = [os.path.relpath(j.output, tmp_path) for j in jobs.Queue().jobs()]
+    assert outs == ["o/a_z.####.exr", "o/a_mp4_z.####.exr", "o/s/x_z.####.exr", "o/take#2_z.####.exr"]
+    assert names.split_pattern("take#2_z.####.exr") == ("take#2_z.", 4, ".exr")
+    assert jobs.main(["scan", str(d / "none")]) == 1
+    capsys.readouterr()
+    assert jobs.main(["list", "--json"]) == 0
+    assert len(json.loads(capsys.readouterr().out)["shots"]) == 4
+
+
+def test_chosen_folder(tmp_path, monkeypatch):
+    monkeypatch.delenv("ZGEN_QUEUE")
+    assert jobs.default_folder() == tmp_path / "data/zgenerator/queue"
+    assert jobs.main(["use", str(tmp_path / "net")]) == 0 and jobs.default_folder() == tmp_path / "net"
+    assert jobs.main(["use"]) == 0 and jobs.default_folder() == tmp_path / "data/zgenerator/queue"
+
+
+def test_child_is_reused_and_replaced(plate, tmp_path):
+    q = jobs.Queue()
+    q.add([(n, shot(plate, tmp_path / n)) for n in "ab"])
+    r = runner(q)
+    started = []
+    real = r.workers[0]._start
+    r.workers[0]._start = lambda: (started.append(1), real())
+    assert r.run() == 0 and len(started) == 1

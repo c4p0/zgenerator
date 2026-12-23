@@ -25,6 +25,7 @@ dependencies = [
 zgen = "zgenerator.cli:main"
 zgen-view = "zgenerator.viewer:main"
 zgen-gui = "zgenerator.gui:main"
+zgen-queue = "zgenerator.jobs:main"
 
 [dependency-groups]
 dev = ["pytest"]

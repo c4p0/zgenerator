@@ -11,7 +11,7 @@ import signal
 import sys
 from pathlib import Path
 
-from .media import VIDEO_EXT, MediaError, open_clip, open_matte
+from .names import VIDEO_EXT
 
 
 def _range(text: str) -> tuple[int, int]:
@@ -45,7 +45,7 @@ def _frame(text: str) -> int:
 
 
 def _reference(text: str):
-    from .pipeline import Reference
+    from .names import Reference
 
     try:
         frame, x, y, meters = text.split(",")
@@ -61,7 +61,7 @@ class _ListColorspaces(argparse.Action):
     def __call__(self, parser, *_):
         import OpenImageIO as oiio
 
-        from .media import _ocio_config
+        from .media import MediaError, _ocio_config
 
         try:
             print("\n".join(oiio.ColorConfig(_ocio_config()).getColorSpaceNames()))
@@ -139,14 +139,19 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
-    a = parser.parse_args(argv)
+def check(parser: argparse.ArgumentParser, a: argparse.Namespace) -> None:
     if a.hfov and a.hfov >= 180:
         parser.error("--hfov must be less than 180")
     if a.size < 140:
         parser.error("--size must be at least 140")
 
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    a = parser.parse_args(argv)
+    check(parser, a)
+
+    from .media import MediaError, open_clip, open_matte
     from .pipeline import Settings, have_tools, run
 
     try:

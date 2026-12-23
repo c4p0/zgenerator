@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Hector Capossiello
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Installed as zgen, zgen-gui, zgen-view and zgen-setup. PyTorch and CUDA do not fit in a .deb, so
+# Installed as zgen, zgen-gui, zgen-view, zgen-queue and zgen-setup. PyTorch and CUDA do not fit in a .deb, so
 # each user gets their own Python environment, with the exact versions of uv.lock, on first use.
 set -eu
 
@@ -164,6 +164,7 @@ export PYTHONPYCACHEPREFIX="$DATA/pycache"
 case "$NAME" in
     zgen-gui) MODULE=zgenerator.gui ;;
     zgen-view) MODULE=zgenerator.viewer ;;
+    zgen-queue) MODULE=zgenerator.jobs ;;
     *) MODULE=zgenerator.cli ;;
 esac
 exec "$VENV/bin/python" -m "$MODULE" "$@"

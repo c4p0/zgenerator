@@ -17,35 +17,43 @@ from tqdm import tqdm
 
 from .media import MediaError, open_clip
 
-PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><title>zgen</title><style>
+PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><title>zgen</title><link rel="icon" href="data:,"><style>
 body{margin:0;background:#1b1b1b;color:#ccc;font:14px system-ui;height:100vh;display:flex;flex-direction:column}
 #v{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;touch-action:none}
 canvas{max-width:100%;max-height:100%;cursor:ew-resize}
-#c{display:flex;gap:12px;align-items:center;padding:10px 16px;background:#262626}
-#f{flex:1}output{min-width:90px;font-variant-numeric:tabular-nums}
+#c{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:10px 16px;background:#262626}
+#f{flex:1;min-width:120px}output{min-width:90px;font-variant-numeric:tabular-nums}
 button{background:#3a3a3a;color:#eee;border:0;border-radius:4px;padding:6px 14px}</style>
 <div id="v"><canvas id="k"></canvas></div><div id="c"><button id="p">Play</button>
 <input id="f" type="range" min="0" max="__LAST__" value="0" aria-label="Frame"><output id="o"></output>
-<label>RGB / Z <input id="w" type="range" min="0" max="1" step="0.001" value="0.5"></label></div><script>
+<label>RGB / Z <input id="w" type="range" min="0" max="1" step="0.001" value="0.5"></label>
+<button id="l"></button></div><script>
 const F=__FRAMES__,fps=__FPS__,$=i=>document.getElementById(i),k=$('k'),x=k.getContext('2d'),C=new Map();
 let a,b,timer=null,want=0;
+// The port changes each time, so localStorage would forget it: cookies do not depend on the port.
+const T={en:{play:'Play',pause:'Pause',frame:'Frame',other:'Español'},
+ es:{play:'Reproducir',pause:'Pausa',frame:'Frame',other:'English'}};
+let lang=(document.cookie.match(/zgen_lang=(en|es)/)||[])[1]||(navigator.language.startsWith('es')?'es':'en');
+function speak(){document.documentElement.lang=lang;$('l').textContent=T[lang].other;
+ $('p').textContent=timer?T[lang].pause:T[lang].play;$('f').setAttribute('aria-label',T[lang].frame)}
 const load=u=>{if(!C.has(u)){const i=new Image();i.src=u;C.set(u,i.decode().then(()=>i));
  if(C.size>200)C.delete(C.keys().next().value)}return C.get(u)};
 const pair=i=>Promise.all([load('/rgb/'+i),load('/z/'+i)]);
 function draw(){if(!a)return;k.width=a.width;k.height=a.height;const s=Math.round(k.width*$('w').value);
  x.drawImage(b,0,0);if(s>0)x.drawImage(a,0,0,s,k.height,0,0,s,k.height);x.fillStyle='#fa0';x.fillRect(s-1,0,2,k.height)}
-async function show(i){want=i;$('f').value=i;$('o').value='Frame '+F[i];const r=await pair(i);
+async function show(i){want=i;$('f').value=i;$('o').value=T[lang].frame+' '+F[i];const r=await pair(i);
  if(want!==i)return;[a,b]=r;draw();for(let j=1;j<6;j++)if(i+j<F.length)pair(i+j)}
-const stop=()=>{clearTimeout(timer);timer=null;$('p').textContent='Play'};
+const stop=()=>{clearTimeout(timer);timer=null;speak()};
 async function tick(){const t=performance.now();await show((want+1)%F.length);
  if(timer)timer=setTimeout(tick,Math.max(0,1000/fps-(performance.now()-t)))}
-const toggle=()=>{if(timer)stop();else{$('p').textContent='Pause';timer=setTimeout(tick,0)}};
+const toggle=()=>{if(timer)stop();else{timer=setTimeout(tick,0);speak()}};
 $('p').onclick=toggle;$('f').oninput=e=>{stop();show(+e.target.value)};$('w').oninput=draw;
 const wipe=e=>{if(e.buttons){const r=k.getBoundingClientRect();
  $('w').value=(e.clientX-r.left)/r.width;draw()}};k.onpointerdown=wipe;k.onpointermove=wipe;
-onkeydown=e=>{if(e.target.type==='range')return;if(e.key===' '&&e.target!==$('p')){e.preventDefault();toggle()}
+onkeydown=e=>{if(e.target.type==='range')return;if(e.key===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();toggle()}
  const d={ArrowLeft:-1,ArrowRight:1}[e.key];if(d){stop();show(Math.min(F.length-1,Math.max(0,want+d)))}};
-show(0);</script></html>"""
+$('l').onclick=()=>{lang=lang==='es'?'en':'es';document.cookie='zgen_lang='+lang+';max-age=31536000;samesite=strict';speak()};
+speak();show(0);</script></html>"""
 
 
 def _small(img: np.ndarray, width: int = 1280) -> np.ndarray:

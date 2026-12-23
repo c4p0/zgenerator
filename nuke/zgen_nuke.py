@@ -17,6 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ZGEN = os.environ.get("ZGEN_BIN") or os.path.join(ROOT, ".venv", "bin", "zgen")
 if ROOT == "/usr/lib/zgenerator":  # installed from the .deb
     ZGEN = os.environ.get("ZGEN_BIN") or "/usr/bin/zgen"
+ZGEN_QUEUE = os.path.join(os.path.dirname(ZGEN), "zgen-queue")
 MOVIES = (".mov", ".mp4", ".mkv", ".avi", ".mxf", ".webm", ".m4v", ".mpg", ".mpeg", ".ts")
 
 # Names from Nuke's own color management -> zgen names (OCIO studio config).
@@ -101,6 +102,14 @@ def create():
     add(nuke.Boolean_Knob("z_overwrite", "overwrite existing EXRs"))
     add(nuke.Text_Knob("z_d3", ""))
     add(nuke.PyScript_Knob("z_go", "Generate Z", "import zgen_nuke\nzgen_nuke.generate(nuke.thisNode())"))
+    add(
+        nuke.PyScript_Knob("z_queue", "Send to queue", "import zgen_nuke\nzgen_nuke.send_to_queue()"),
+        "Adds it to the zgen queue without processing it now. With several ZGen nodes selected, all of them.\n"
+        "It is processed with 'zgen-queue run' or from the zgen-gui window",
+        newline=False,
+    )
+    add(nuke.PyScript_Knob("z_load", "Load result", "import zgen_nuke\nzgen_nuke.load_result(nuke.thisNode())"),
+        "Reads the Z that the queue has already written", newline=False)
     add(nuke.Text_Knob("z_help", "", "Connect the plate's Read. Optional matte: name it below."))
     add(nuke.String_Knob("z_matte", "matte Read"), "Name of the Read node, e.g. Read2")
 
@@ -366,6 +375,65 @@ def generate(node, wait=False):
     _running.add(info["output"])
     threading.Thread(target=_background, args=(args, info), daemon=True).start()
     return None
+
+
+def _is_zgen(node):
+    return node.Class() == "NoOp" and "z_go" in node.knobs()
+
+
+def send_to_queue(nodes=None):
+    """'Send to queue' button: this node or, if it is among the selected ones, all those selected."""
+    if nodes is None:
+        nodes = [n for n in nuke.selectedNodes() if _is_zgen(n)]
+        this = nuke.thisNode()
+        if this not in nodes:
+            nodes = [this]
+    sent, problems = [], []
+    for node in nodes:
+        try:
+            args, info = build_command(node)
+            args += ["--colorspace", _resolve_colorspace(info["colorspace"])]
+            script = os.path.splitext(os.path.basename(nuke.root().name()))[0]
+            name = info["node"] if script in ("", "Root") else f"{script} {info['node']}"
+            res = subprocess.run(
+                [ZGEN_QUEUE, "add", "--name", name, "--", *args],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, env=_environment(), timeout=60,
+            )
+            if res.returncode:
+                raise ZGenError(res.stderr.replace("Error:", "").strip()[-500:])
+            sent.append(info["node"])
+        except (ZGenError, OSError, subprocess.TimeoutExpired) as e:
+            problems.append(f"{node.name()}: {e}")
+    text = ("Added to the queue: " + ", ".join(sent)) if sent else ""
+    if nuke.GUI:
+        nuke.message("\n".join([text, *problems]).strip())
+    elif problems:
+        raise ZGenError("\n".join(problems))
+    return sent
+
+
+def load_result(node):
+    """Reads what the queue wrote. Says how many frames are missing if it has not finished."""
+    try:
+        info = build_command(node)[1]
+        folder, name = os.path.split(info["output"])
+        m = re.search(r"%0?(\d*)d", name)
+        if not m:
+            raise ZGenError("The output needs #### or %04d")
+        path = lambda f: os.path.join(folder, name[: m.start()] + str(f).zfill(int(m[1] or 1)) + name[m.end():])  # noqa: E731
+        frames = range(info["first"], info["last"] + 1)
+        missing = sum(not os.path.exists(path(f)) for f in frames)
+        if missing == len(frames):
+            raise ZGenError("The Z is not written yet: " + info["output"])
+        result = _load_result(info)
+        if missing and nuke.GUI:
+            nuke.message(f"{missing} of {len(frames)} frames are not written yet")
+        return result
+    except ZGenError as e:
+        if not nuke.GUI:
+            raise
+        nuke.message(str(e))
+        return None
 
 
 def _background(args, info):

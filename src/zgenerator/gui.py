@@ -26,7 +26,7 @@ import numpy as np
 import torch
 from PySide6.QtCore import QEvent, QPointF, QProcess, QProcessEnvironment, QRectF, QSettings
 from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QColor, QDesktopServices, QFontDatabase, QImage, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QFontDatabase, QImage, QKeySequence
 from PySide6.QtGui import QPainter, QPalette, QPen, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
@@ -37,7 +37,11 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__
-from .media import IMAGE_EXT, VIDEO_EXT, MediaError, _ocio_config, open_clip, open_matte
+from .media import MediaError, _ocio_config, open_clip, open_matte
+from .gui_queue import QueuePanel
+from .i18n import retranslate, set_language, system_language, tr, tr_error
+from .jobs import PHASES, PROGRESS
+from .names import IMAGE_EXT, VIDEO_EXT, as_sequence, default_output, outputs_for
 from .viewer import _read_z, _small
 
 PROXY = 1280  # viewer proxy width; Z is always generated at the original resolution
@@ -48,8 +52,6 @@ MODES = [
     ("Inverse (1/Z, in 1/m)", "inverse"),
 ]
 MAX_SHOTS = 300  # shots whose settings are remembered
-PHASES = {"Reading": (0, 20), "Depth": (20, 25), "Writing": (45, 55)}
-PROGRESS = re.compile(r"(Reading|Depth|Metric scale|Writing):\s+(\d+)%\|.*?\|\s*(\d+)/(\d+)")
 
 
 # --- Background loading -----------------------------------------------------------------------
@@ -154,6 +156,7 @@ class Viewer(QWidget):
     hovered = Signal(object)
     zoomed = Signal()
     dropped = Signal(str)
+    dropped_many = Signal(list)
 
     def __init__(self) -> None:
         super().__init__()
@@ -284,9 +287,11 @@ class Viewer(QWidget):
             e.acceptProposedAction()
 
     def dropEvent(self, e) -> None:
-        path = e.mimeData().urls()[0].toLocalFile()
-        if path:
-            self.dropped.emit(path)
+        paths = [p for u in e.mimeData().urls() if (p := u.toLocalFile())]
+        if len(paths) > 1:
+            self.dropped_many.emit(paths)
+        elif paths:
+            self.dropped.emit(paths[0])
 
 
 class FrameSlider(QSlider):
@@ -315,26 +320,6 @@ class FrameSlider(QSlider):
 
 
 # --- Window -----------------------------------------------------------------------------------
-
-
-def default_output(source: Path) -> Path:
-    stem = re.sub(r"[._-]?(#+|%0?\d*d|\d+)?$", "", source.stem) if (
-        source.suffix.lower() in IMAGE_EXT
-    ) else source.stem
-    folder = source if source.is_dir() else source.parent
-    return folder / "zgen" / f"{stem or folder.name}_z.####.exr"
-
-
-def as_sequence(path: str) -> str:
-    """shot.1001.exr -> shot.####.exr if there are more frames next to it."""
-    p = Path(path)
-    m = re.match(r"(.*?)(\d+)(\.[^.]+)\Z", p.name)
-    if not m or p.suffix.lower() not in IMAGE_EXT:
-        return path
-    rx = re.compile(re.escape(m[1]) + r"\d+" + re.escape(m[3]) + r"\Z")
-    if sum(1 for q in p.parent.iterdir() if rx.match(q.name)) < 2:
-        return path
-    return str(p.with_name(f"{m[1]}{'#' * len(m[2])}{m[3]}"))
 
 
 CHECKBOX = f"""
@@ -370,6 +355,55 @@ def apply_theme(dark: bool) -> None:
     app.setStyleSheet(CHECKBOX)
 
 
+def shot_arguments(s: dict, source: str, video: bool) -> list[str]:
+    """zgen arguments from the settings of a shot (see Window._shot_state)."""
+    out, mode = s["output"].strip(), s["mode"]
+    if not out:
+        raise MediaError("The output file is missing")
+    args = [source, f"--output={out}", "--mode", mode, "--colorspace", s["colorspace"].strip() or "auto"]
+    if s["exposure"]:
+        args.append(f"--exposure={s['exposure']:g}")
+    if video:
+        args.append(f"--start-frame={s['start']}")
+    if s["missing"]:
+        args.append("--allow-missing")
+    if s["span"]:
+        args.append(f"--frames={s['span'][0]}-{s['span'][1]}")
+    cuts = s["cuts"]
+    if cuts == "manual":
+        cuts = ",".join(re.findall(r"\d+", s["cut_list"]))
+        if not cuts:
+            raise MediaError("Manual cuts: enter at least one frame")
+    args.append(f"--cuts={cuts}")
+    if mode == "relative":
+        args += ["--invert"] if s["invert"] else []
+    else:
+        lens = s["lens"]
+        if not lens and not s["refs"]:
+            raise MediaError(
+                "Metric and inverse modes need the focal length or a measured distance. "
+                "Set it in the Camera tab"
+            )
+        if lens:
+            args.append(f"{lens}={s['focal']}")
+        if lens == "--focal-mm":
+            args.append(f"--sensor-mm={s['sensor']}")
+        args += [f"--ref-distance={f},{x},{y},{m}" for f, x, y, m in s["refs"]]
+        args.append(f"--max-distance={s['max_distance']}")
+    if matte := s["matte"].strip():
+        args += [f"--matte={matte}", f"--matte-offset={s['matte_offset']}"]
+        args.append(f"--matte-channel={s['matte_channel'].strip() or 'auto'}")
+    if not s["refine"]:
+        args.append("--no-refine")
+    args.append(f"--size={s['size']}")
+    args += [f for k, f in (("with_rgb", "--with-rgb"), ("half", "--half"), ("overwrite", "--overwrite")) if s.get(k)]
+    if s["preview"]:
+        p = Path(out)
+        name = re.sub(r"[._-]?(#+|%0?\d*d)", "", p.stem) or "preview"
+        args.append(f"--preview={p.with_name(name + '.mp4')}")
+    return args
+
+
 class Window(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -387,6 +421,7 @@ class Window(QMainWindow):
         self.proc: QProcess | None = None
         self.cancelled = False
         self.matte_key = self.loaded_key = self.old_clip = None
+        self.pending_z = ""  # result to show when the shot opens
         self.opened = False  # the current shot opened at least once: its settings are worth saving
         self.play = QTimer(self, timeout=self._advance)
         self.reload_timer = QTimer(self, singleShot=True, interval=500, timeout=self._reload)
@@ -397,11 +432,17 @@ class Window(QMainWindow):
         self.viewer.hovered.connect(self._hover)
         self.viewer.zoomed.connect(lambda: self._hover(None))
         self.viewer.dropped.connect(self.open_source)
+        self.viewer.dropped_many.connect(lambda paths: self.queue_panel.add_paths(paths))
 
         bottom = QSplitter(Qt.Orientation.Horizontal)
         bottom.addWidget(self._points_panel())
-        bottom.addWidget(self._console_panel())
-        bottom.setSizes([430, 570])
+        self.console_panel = self._console_panel()  # the queue already writes in it
+        self.queue_panel = QueuePanel(self)
+        self.lower = QTabWidget()
+        self.lower.addTab(self.console_panel, "Console")
+        self.lower.addTab(self.queue_panel, "Queue")
+        bottom.addWidget(self.lower)
+        bottom.setSizes([400, 700])
         top = QWidget()
         col = QVBoxLayout(top)
         col.setContentsMargins(0, 0, 0, 0)
@@ -411,7 +452,7 @@ class Window(QMainWindow):
         left.addWidget(top)
         left.addWidget(bottom)
         left.setStretchFactor(0, 1)
-        left.setSizes([720, 220])
+        left.setSizes([680, 260])
         main = QSplitter(Qt.Orientation.Horizontal)
         main.addWidget(left)
         main.addWidget(self._sidebar())
@@ -429,8 +470,27 @@ class Window(QMainWindow):
         if geometry := self.prefs.value("geometry"):
             self.restoreGeometry(geometry)
         self.log(f"zgenerator {__version__}")
+        self.set_language(self.prefs.value("language") or system_language())
 
     # Construction
+
+    def set_language(self, code: str) -> None:
+        self.language = set_language(code)
+        for act in self.languages.actions():
+            act.setChecked(act.data() == self.language)
+        retranslate(self)
+        self.viewer.message = tr(self.viewer.message)
+        self._describe()
+        self._set_refs(self.refs)
+        self._sync()
+        self.queue_panel.refresh()
+        self.viewer.update()
+
+    def _describe(self) -> None:
+        clip = self.clip
+        if clip:
+            info = f"{clip.width}x{clip.height}, {len(clip)} frames ({clip.frames[0]}-{clip.frames[-1]})"
+            self.source_label.setText(f"{clip.path.name}\n{info}\nColor: {clip.colorspace}")
 
     def _menus(self) -> None:
         def add(menu, text, slot, key=None):
@@ -459,6 +519,14 @@ class Window(QMainWindow):
         self.dark.setChecked(self.prefs.value("dark", True, bool))
         self.dark.toggled.connect(apply_theme)
         m.addAction(self.dark)
+        m = m.addMenu("Language")
+        group = QActionGroup(self)
+        for code, name in (("en", "English"), ("es", "Español")):
+            act = add(m, name, lambda code=code: self.set_language(code))
+            act.setCheckable(True)
+            act.setData(code)
+            group.addAction(act)
+        self.languages = group
         m = self.menuBar().addMenu("&Help")
         add(m, "Shortcuts and controls", self._help, "F1")
         for key, slot in {
@@ -551,7 +619,6 @@ class Window(QMainWindow):
         panel = QWidget()
         col = QVBoxLayout(panel)
         col.setContentsMargins(0, 4, 0, 0)
-        col.addWidget(QLabel("<b>Console</b>"))
         self.console = QPlainTextEdit(readOnly=True)
         self.console.setMaximumBlockCount(5000)
         self.console.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
@@ -743,6 +810,9 @@ class Window(QMainWindow):
         row = QHBoxLayout()
         row.addWidget(self.generate, 2)
         row.addWidget(self.cancel, 1)
+        self.to_queue = QPushButton("Add to queue")
+        self.to_queue.setToolTip("With the current settings. The queue is in the tab at the bottom")
+        self.to_queue.clicked.connect(self._to_queue)
         side = QWidget()
         side.setMinimumWidth(330)
         col = QVBoxLayout(side)
@@ -750,6 +820,7 @@ class Window(QMainWindow):
         col.addWidget(tabs, 1)
         col.addWidget(self.bar)
         col.addLayout(row)
+        col.addWidget(self.to_queue)
         # The wheel scrolls the panel: it must not change a value by accident.
         for w in [*side.findChildren(QSpinBox), *side.findChildren(QDoubleSpinBox),
                   *side.findChildren(QComboBox)]:
@@ -778,6 +849,7 @@ class Window(QMainWindow):
         self.cut_list.setEnabled(manual)
         self.cut_here.setEnabled(manual)
         self.generate.setEnabled(self.clip is not None and self.proc is None)
+        self.to_queue.setEnabled(self.clip is not None)
         self.cancel.setEnabled(self.proc is not None)
 
     def log(self, text: str) -> None:
@@ -785,12 +857,12 @@ class Window(QMainWindow):
 
     def error(self, text: str) -> None:
         self.log(f"Error: {text}")
-        box = QMessageBox(QMessageBox.Icon.Warning, "zgenerator", text, parent=self)
+        box = QMessageBox(QMessageBox.Icon.Warning, "zgenerator", tr_error(text), parent=self)
         box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         box.open()
 
     def _help(self) -> None:
-        box = QMessageBox(QMessageBox.Icon.NoIcon, "Shortcuts and controls", (
+        box = QMessageBox(QMessageBox.Icon.NoIcon, tr("Shortcuts and controls"), tr(
             "Wheel: zoom\nMiddle button: pan\nF: fit\n"
             "Left click: add measured distance (metric or inverse)\n"
             "Drag the orange line: wipe\n\nSpace: play\n← →: frame by frame\n"
@@ -827,7 +899,7 @@ class Window(QMainWindow):
             self.error("A process is running. Wait for it to finish or cancel it")
             return
         self._save_shot()
-        self.opened = False
+        self.opened, self.pending_z = False, ""
         self.source = as_sequence(path)
         self.clip = None  # what is restored belongs to the new shot, not to this one
         self.prefs.setValue("folder", str(Path(path).parent))
@@ -865,9 +937,9 @@ class Window(QMainWindow):
         self.stop_play()
         self.rgb.clear()
         self.viewer.rgb = None
-        self.viewer.message = "Opening…"
+        self.viewer.message = tr("Opening…")
         self.viewer.update()
-        self.source_label.setText(f"Opening {Path(self.source).name}…")
+        self.source_label.setText(tr("Opening {name}…").format(name=Path(self.source).name))
         self.old_clip, self.clip = self.clip, None
         self._sync()
         self._start_job("clip", clip_work(*self.loaded_key), self._opened, self._got_rgb, self._loaded)
@@ -892,7 +964,7 @@ class Window(QMainWindow):
         self.slider.setRange(0, len(clip) - 1)
         self._goto_frame(keep if keep in clip.frames else clip.frames[0])
         info = f"{clip.width}x{clip.height}, {len(clip)} frames ({clip.frames[0]}-{clip.frames[-1]})"
-        self.source_label.setText(f"{clip.path.name}\n{info}\nColor: {clip.colorspace}")
+        self._describe()
         self.source_label.setToolTip(str(clip.path))
         self.log(f"{clip.path.name}: {info}, color {clip.colorspace}")
         self._update_span()
@@ -900,18 +972,21 @@ class Window(QMainWindow):
         self._show()
         if self.matte.text():
             self._queue_matte()
+        if self.pending_z:
+            self.load_z(self.pending_z)
+            self.pending_z = ""
 
     def _got_rgb(self, frame: int, jpg) -> None:
         self.rgb[frame] = jpg
         if frame == self.frame:
             self._refresh()
         if not self.proc:
-            self.statusBar().showMessage(f"Loading viewer: {len(self.rgb)}/{len(self.clip)}", 1500)
+            self.statusBar().showMessage(tr("Loading viewer:") + f" {len(self.rgb)}/{len(self.clip)}", 1500)
 
     def _loaded(self) -> None:
         if self.clip is None:
-            self.source_label.setText("Could not open")
-            self.viewer.message = "Could not open the shot"
+            self.source_label.setText(tr("Could not open"))
+            self.viewer.message = tr("Could not open the shot")
             self.viewer.update()
 
     def load_z(self, pattern: str, wanted: list[int] | None = None) -> None:
@@ -1005,8 +1080,8 @@ class Window(QMainWindow):
         self.frame = state["frame"]
         self._set_refs([list(r) for r in state["refs"]])
 
-    def _shot_key(self) -> str:
-        path = str(Path(self.source).expanduser().absolute())
+    def _shot_key(self, source: str = "") -> str:
+        path = str(Path(source or self.source).expanduser().absolute())
         return "shots/" + hashlib.sha256(path.encode()).hexdigest()[:24]
 
     def _save_shot(self) -> None:
@@ -1073,12 +1148,14 @@ class Window(QMainWindow):
     def _ask(self, title: str, exts, save: str | None = None) -> str:
         if save is not None:
             return QFileDialog.getSaveFileName(
-                self, title, save, "EXR (*.exr)",
+                self, tr(title), save, "EXR (*.exr)",
                 options=QFileDialog.Option.DontConfirmOverwrite,
             )[0]
         globs = " ".join(f"*{e} *{e.upper()}" for e in sorted(exts))
         folder = self.prefs.value("folder", str(Path.home()))
-        return QFileDialog.getOpenFileName(self, title, folder, f"Supported ({globs});;All (*)")[0]
+        return QFileDialog.getOpenFileName(
+            self, tr(title), folder, tr("Supported ({globs});;All (*)").format(globs=globs)
+        )[0]
 
     def _ask_source(self) -> None:
         if path := self._ask("Open a video or one frame of the sequence", VIDEO_EXT | IMAGE_EXT):
@@ -1178,7 +1255,7 @@ class Window(QMainWindow):
         if not self.clip:
             return
         if self.mode.currentData() == "relative":
-            self.statusBar().showMessage("Measured distances need metric or inverse mode", 4000)
+            self.statusBar().showMessage(tr("Measured distances need metric or inverse mode"), 4000)
             return
         self._set_refs([*self.refs, [self.frame, x, self.clip.height - 1 - y, self.meters.value()]])
         self.log(f"Point: frame {self.frame}, ({x}, {self.clip.height - 1 - y}), {self.meters.value():g} m")
@@ -1193,7 +1270,7 @@ class Window(QMainWindow):
                 if c != 3:
                     item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.table.setItem(r, c, item)
-            b = QPushButton("Delete")
+            b = QPushButton(tr("Delete"))
             b.clicked.connect(lambda *_, ref=ref: self._set_refs([q for q in self.refs if q is not ref]))
             self.table.setCellWidget(r, 4, b)
         self.table.blockSignals(False)
@@ -1206,7 +1283,7 @@ class Window(QMainWindow):
                 raise ValueError
             self.refs[item.row()][3] = value
         except ValueError:
-            self.statusBar().showMessage("The distance must be a number greater than 0", 4000)
+            self.statusBar().showMessage(tr("The distance must be a number greater than 0"), 4000)
         self._set_refs(self.refs)
 
     def _add_cut(self) -> None:
@@ -1228,7 +1305,7 @@ class Window(QMainWindow):
         fmt = QImage.Format
         jpg = self.rgb.get(self.frame)
         if self.clip:
-            v.message = "" if jpg is not None else "Loading frame…"
+            v.message = "" if jpg is not None else tr("Loading frame…")
         v.rgb = None if jpg is None else to_qimage(cv2.imdecode(jpg, 1), fmt.Format_BGR888)
         z, v.z = self.z.get(self.frame), None
         if z is not None and v.mode != "rgb":
@@ -1275,64 +1352,37 @@ class Window(QMainWindow):
 
     def arguments(self) -> list[str]:
         """The same line you would type in the terminal."""
-        out = self.output.text().strip()
-        if not out:
-            raise MediaError("The output file is missing")
-        source, colorspace, exposure, start, missing = self._input_key()
-        mode = self.mode.currentData()
-        args = [source, f"--output={out}", "--mode", mode, "--colorspace", colorspace]
-        if exposure:
-            args.append(f"--exposure={exposure:g}")
-        if self.clip.is_video:
-            args.append(f"--start-frame={start}")
-        if missing:
-            args.append("--allow-missing")
-        if self.span:
-            args.append(f"--frames={self.span[0]}-{self.span[1]}")
-        cuts = self.cuts.currentData()
-        if cuts == "manual":
-            cuts = ",".join(re.findall(r"\d+", self.cut_list.text()))
-            if not cuts:
-                raise MediaError("Manual cuts: enter at least one frame")
-        args.append(f"--cuts={cuts}")
-        if mode == "relative":
-            args += ["--invert"] if self.invert.isChecked() else []
-        else:
-            lens = self.lens.currentData()
-            if not lens and not self.refs:
-                raise MediaError(
-                    "Metric and inverse modes need the focal length or a measured distance. "
-                    "Set it in the Camera tab"
-                )
-            if lens:
-                args.append(f"{lens}={self.focal.value()}")
-            if lens == "--focal-mm":
-                args.append(f"--sensor-mm={self.sensor.value()}")
-            args += [f"--ref-distance={f},{x},{y},{m}" for f, x, y, m in self.refs]
-            args.append(f"--max-distance={self.max_distance.value()}")
-        if matte := self.matte.text().strip():
-            args += [f"--matte={matte}", f"--matte-offset={self.matte_offset.value()}"]
-            args.append(f"--matte-channel={self.matte_channel.text().strip() or 'auto'}")
-        if not self.refine.isChecked():
-            args.append("--no-refine")
-        args.append(f"--size={self.size_px.value()}")
-        for box, flag in (
-            (self.with_rgb, "--with-rgb"), (self.half, "--half"), (self.overwrite, "--overwrite")
-        ):
-            if box.isChecked():
-                args.append(flag)
-        if self.preview.isChecked():
-            p = Path(out)
-            name = re.sub(r"[._-]?(#+|%0?\d*d)", "", p.stem) or "preview"
-            args.append(f"--preview={p.with_name(name + '.mp4')}")
-        return args
+        if self.clip is None:
+            raise MediaError("Open the shot first")
+        state = self._shot_state() | {"overwrite": self.overwrite.isChecked()}
+        return shot_arguments(state, self._input_key()[0], self.clip.is_video)
+
+    def settings_for(self, sources: list[str], outputs: list[str] | None = None) -> list[list[str]]:
+        """Arguments of shots that may not be open: their saved settings or, without them, the
+        current ones except what belongs to a single shot. With `outputs`, always the current ones."""
+        current = self._shot_state() | {
+            "refs": [], "span": None, "matte": "", "matte_offset": 0, "start": self.defaults["start"],
+            "cuts": "auto" if self.cuts.currentData() == "manual" else self.cuts.currentData(),
+        }
+        result = []
+        for i, (source, out) in enumerate(zip(sources, outputs or map(str, outputs_for(sources)))):
+            saved = {} if outputs else self._decode(self.prefs.value(self._shot_key(source)))[1]
+            state = saved or current | {"output": out}
+            try:
+                result.append(shot_arguments(state, source, Path(source).suffix.lower() in VIDEO_EXT))
+            except MediaError as e:
+                raise MediaError(f"{Path(source).name}: {tr_error(str(e))}") from e
+        return result
+
+    def show_z_when_open(self, pattern: str) -> None:
+        self.pending_z = pattern
 
     def start_run(self) -> None:
         if self.proc or self.clip is None:
             return
         if self._input_key() != self.loaded_key:
             self._queue_reload()
-            self.statusBar().showMessage("Reloading the shot with the changes. Click again", 4000)
+            self.statusBar().showMessage(tr("Reloading the shot with the changes. Click again"), 4000)
             return
         try:
             args = self.arguments()
@@ -1358,15 +1408,24 @@ class Window(QMainWindow):
         proc.finished.connect(self._finished)
         proc.errorOccurred.connect(self._broken)
         self.bar.setValue(0)
-        self.bar.setFormat("Starting…")
+        self.bar.setFormat(tr("Starting…"))
         self._sync()
         proc.start(sys.executable, ["-m", "zgenerator.cli", *args])
+
+    def _to_queue(self) -> None:
+        if self._input_key() != self.loaded_key:
+            self._queue_reload()
+            self.statusBar().showMessage(tr("Reloading the shot with the changes. Click again"), 4000)
+            return
+        self._save_shot()
+        self.lower.setCurrentWidget(self.queue_panel)
+        self.queue_panel.add_current()
 
     def cancel_run(self) -> None:
         if self.proc:
             self.cancelled = True
             self.cancel.setEnabled(False)
-            self.bar.setFormat("Cancelling…")
+            self.bar.setFormat(tr("Cancelling…"))
             self.proc.terminate()
 
     def _output(self) -> None:
@@ -1378,7 +1437,7 @@ class Window(QMainWindow):
             if m[1] in PHASES and not self.cancelled:
                 base, weight = PHASES[m[1]]
                 self.bar.setValue(base + weight * int(m[3]) // max(int(m[4]), 1))
-                self.bar.setFormat(f"{m[1]} {m[3]}/{m[4]}")
+                self.bar.setFormat(f"{tr(m[1])} {m[3]}/{m[4]}")
         for line in lines:
             if line.startswith("Error:"):
                 self.failure = line[6:].strip()
@@ -1411,11 +1470,12 @@ class Window(QMainWindow):
             self.proc.deleteLater()
         self.proc = None
         self.bar.setValue(value)
-        self.bar.setFormat(text)
+        self.bar.setFormat(tr(text))
         self._sync()
 
     def closeEvent(self, e) -> None:
         self._save_shot()
+        self.queue_panel.close_all()
         self.stop_play()
         self.reload_timer.stop()
         self.matte_timer.stop()
@@ -1430,6 +1490,7 @@ class Window(QMainWindow):
         for job in self.retired:
             job.wait()
         self.prefs.setValue("geometry", self.saveGeometry())
+        self.prefs.setValue("language", self.language)
         self.prefs.setValue("dark", self.dark.isChecked())
         super().closeEvent(e)
 

@@ -22,6 +22,12 @@ zgen shot.mov -o "out/shot.####.exr" --device cpu --size 140 --half --preview ou
 zgen shot.mov -o "out/shot.####.exr" --device cpu --size 140 --half --preview out/shot.mp4 | grep "Nothing to do"
 zgen-view --help > /dev/null
 
+export ZGEN_QUEUE="$PWD/queue"
+zgen-queue scan . --output-dir batch -- --size 140
+zgen-queue run --gpus cpu
+[ "$(find batch -name '*.exr' | wc -l)" -eq 8 ] # shot.mov and out/shot.mp4
+zgen-queue list | grep -c done | grep -qx 2
+
 # timeout returns 124 if the window was still open, which is the right thing.
 code=0
 QT_QPA_PLATFORM=offscreen timeout 20 zgen-gui shot.mov < /dev/null || code=$?

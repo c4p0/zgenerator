@@ -20,7 +20,7 @@ SHARE="$PKG/usr/share"
 
 mkdir -p "$APP/bin" "$PKG/usr/bin" "$PKG/DEBIAN" "$SHARE/doc/zgenerator" "$SHARE/applications" \
     "$SHARE/icons/hicolor/scalable/apps" dist
-git archive HEAD src nuke pyproject.toml uv.lock README.md LICENSE | tar -x -C "$APP"
+git archive HEAD src nuke pyproject.toml uv.lock README.md README.es.md LICENSE | tar -x -C "$APP"
 
 curl -fsSL -o "$WORK/uv.tar.gz" \
     "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-x86_64-unknown-linux-gnu.tar.gz"
@@ -28,7 +28,7 @@ echo "$UV_SHA256  $WORK/uv.tar.gz" | sha256sum -c --quiet
 tar -xzf "$WORK/uv.tar.gz" -C "$APP/bin" --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
 
 install -m 755 packaging/deb/launcher.sh "$APP/launcher.sh"
-for name in zgen zgen-gui zgen-view zgen-setup; do
+for name in zgen zgen-gui zgen-view zgen-queue zgen-setup; do
     ln -s ../lib/zgenerator/launcher.sh "$PKG/usr/bin/$name"
 done
 install -m 644 packaging/deb/copyright "$SHARE/doc/zgenerator/"

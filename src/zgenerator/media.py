@@ -24,8 +24,8 @@ import OpenImageIO as oiio
 import torch
 import torch.nn.functional as F
 
-VIDEO_EXT = {".mov", ".mp4", ".mkv", ".avi", ".mxf", ".webm", ".m4v", ".mpg", ".mpeg", ".ts"}
-IMAGE_EXT = {".exr", ".dpx", ".cin", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".tga", ".bmp"}
+from .names import IMAGE_EXT, VIDEO_EXT, split_pattern
+
 LINEAR_EXT = {".exr"}
 # One packet = one frame: can be counted without decoding, and any frame can be seeked directly.
 INTRA_CODECS = {"prores", "dnxhd", "cfhd", "mjpeg", "jpeg2000", "v210", "rawvideo", "ffv1", "qtrle"}
@@ -40,17 +40,6 @@ def _every_frame() -> tuple[str, str]:
 
 class MediaError(RuntimeError):
     """Input error with a message meant for the user."""
-
-
-def split_pattern(name: str) -> tuple[str, int, str] | None:
-    """Splits 'shot.####.exr' or 'shot.%04d.exr' into (prefix, padding, suffix)."""
-    m = re.search(r"#+", name)
-    if m:
-        return name[: m.start()], len(m.group()), name[m.end() :]
-    m = re.search(r"%0?(\d*)d", name)
-    if m:
-        return name[: m.start()], int(m.group(1) or 1), name[m.end() :]
-    return None
 
 
 def frame_path(pattern: Path, frame: int) -> Path:

@@ -21,22 +21,13 @@ import torch.nn.functional as F
 from tqdm import tqdm
 
 from . import __version__, models, refine, shots
-from .media import Clip, Matte, MediaError, frame_path, prefetch, split_pattern
+from .media import Clip, Matte, MediaError, frame_path, prefetch
+from .names import Reference, split_pattern
 
 KEY_ATTR = "zgen:key"
 HALF_MAX = 65504.0
 PREVIEW_EXT = {".mp4", ".mov", ".mkv", ".m4v"}  # the ones that take H.264
 LOSSY = ("dwa", "b44", "pxr24")
-
-
-@dataclass(frozen=True)
-class Reference:
-    """Measured distance from the camera to a point. y from the bottom, as in Nuke."""
-
-    frame: int
-    x: float
-    y: float
-    meters: float
 
 
 @dataclass
@@ -329,6 +320,7 @@ def run(clip: Clip, cfg: Settings, log=print) -> None:
         log(f"Resuming: {len(todo)} of {len(clip)} frames left.")
 
     cfg.output.parent.mkdir(parents=True, exist_ok=True)
+    _check_space(clip, cfg, len(todo), len(clip) * h * w * 7)
     cache = Cache(cfg.output.parent / ".zgen_cache", source_key, len(clip), h, w)
 
     try:
@@ -339,14 +331,25 @@ def run(clip: Clip, cfg: Settings, log=print) -> None:
         cache.close()
 
 
+KEEP: dict | None = None  # models that stay loaded between shots, only in `serve`
+
+
+def _kept(name: str, load):
+    if KEEP is None:
+        return load()
+    if name not in KEEP:
+        KEEP[name] = load()
+    return KEEP[name]
+
+
 class Nets:
     """Models loaded in another thread while the footage is read."""
 
     def __init__(self, cfg: Settings, ahead: bool) -> None:
         # The metric one waits in RAM: in VRAM it would coincide with the other one's inference.
-        self.loaders = {"vda": lambda: models.load_vda(cfg.device)}
+        self.loaders = {"vda": lambda: _kept("vda" + cfg.device, lambda: models.load_vda(cfg.device))}
         if cfg.mode != "relative":
-            self.loaders["metric"] = lambda: models.load_metric("cpu")
+            self.loaders["metric"] = lambda: _kept("metric", lambda: models.load_metric("cpu"))
         self.pool = ThreadPoolExecutor(1)
         # Never while downloading: cancelling would have to wait until it ends.
         self.jobs = {}
@@ -356,6 +359,22 @@ class Nets:
     def take(self, name: str) -> torch.nn.Module:
         job = self.jobs.pop(name, None)
         return job.result() if job else self.loaders[name]()
+
+
+def _check_space(clip: Clip, cfg: Settings, n: int, cache: int) -> None:
+    """Before hours of work. A low estimate: it must not reject what would fit."""
+    pixel = 0.1 if cfg.half else 1.2  # bytes, compressed
+    if cfg.with_rgb:
+        pixel += 2.5
+    need = cache + n * clip.width * clip.height * pixel
+    free = shutil.disk_usage(cfg.output.parent).free
+    if (cfg.output.parent / ".zgen_cache").exists():
+        need -= cache  # it may be from the run that is being resumed
+    if free < need:
+        raise MediaError(
+            f"Not enough disk space in {cfg.output.parent}: about {need / 1e9:.1f} GB are needed "
+            f"and {free / 1e9:.1f} GB are free"
+        )
 
 
 def _process(clip: Clip, cfg: Settings, cache: Cache, outputs, todo, out_key: str, log) -> None:
@@ -449,6 +468,8 @@ def _output_maps(clip: Clip, cache: Cache, ranges, cfg: Settings, w: int, nets: 
         elif cfg.refs:
             log(f"Shot {len(maps) + 1}: no reference distance, scale not corrected")
         maps.append({"scale": scale, "shift": shift})
+    if KEEP is not None:
+        net.to("cpu")
     del net
     if cfg.device == "cuda":
         torch.cuda.empty_cache()
