@@ -342,6 +342,20 @@ def _kept(name: str, load):
     return KEEP[name]
 
 
+def _ram_copy(net: torch.nn.Module):
+    """Returns the function that takes it out of the GPU. Copying it back would take 0.4 s per shot."""
+    params = [(p, p.data) for p in net.parameters()]
+    buffers = [(m, k, b) for m in net.modules() for k, b in m._buffers.items()]
+
+    def leave():
+        for p, data in params:
+            p.data = data
+        for m, k, b in buffers:
+            m._buffers[k] = b
+
+    return leave
+
+
 class Nets:
     """Models loaded in another thread while the footage is read."""
 
@@ -446,7 +460,9 @@ def _output_maps(clip: Clip, cache: Cache, ranges, cfg: Settings, w: int, nets: 
         )
     # The focal length only multiplies the scale: with a measured distance its value is irrelevant.
     focal = cfg.focal_ratio or 1.0
-    net = nets.take("metric").to(cfg.device)
+    net = nets.take("metric")
+    leave = _ram_copy(net) if KEEP is not None else None
+    net.to(cfg.device)
     maps = []
     for a, b in tqdm(ranges, desc="Metric scale", unit="shot"):
         idx = np.unique(np.linspace(a, b - 1, min(16, b - a)).round().astype(int))
@@ -468,8 +484,8 @@ def _output_maps(clip: Clip, cache: Cache, ranges, cfg: Settings, w: int, nets: 
         elif cfg.refs:
             log(f"Shot {len(maps) + 1}: no reference distance, scale not corrected")
         maps.append({"scale": scale, "shift": shift})
-    if KEEP is not None:
-        net.to("cpu")
+    if leave:
+        leave()
     del net
     if cfg.device == "cuda":
         torch.cuda.empty_cache()
