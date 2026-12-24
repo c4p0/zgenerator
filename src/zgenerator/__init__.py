@@ -21,4 +21,4 @@ if sys.platform == "win32":
             except OSError:
                 pass  # PyTorch says what is missing
 
-__version__ = "0.5.0b2"
+__version__ = "0.5.0b3"

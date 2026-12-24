@@ -32,6 +32,8 @@ download "$FFMPEG/ffprobe.zip" "$FFPROBE_SHA256" "$WORK/ffprobe.zip"
 for tool in ffmpeg ffprobe; do unzip -q -o "$WORK/$tool.zip" "$tool" -d "$APP/tools"; done
 cp packaging/THIRD_PARTY.txt packaging/macos/zgenerator.icns "$APP/"
 
+ofx/build-macos.sh "$APP/ofx"
+
 install -m 755 packaging/macos/launcher.sh "$APP/launcher.sh"
 for name in zgen zgen-gui zgen-view zgen-queue zgen-setup; do ln -s ../launcher.sh "$APP/bin/$name"; done
 printf '#!/bin/sh\nexec "$(dirname "$0")/../Resources/bin/zgen-gui" "$@"\n' > "$CONTENTS/MacOS/zgenerator"

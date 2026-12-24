@@ -68,7 +68,7 @@ zgenerator a *Aplicaciones*. Todavía no está firmado por Apple, así que la pr
 *Ajustes del Sistema > Privacidad y seguridad* y pulsa *Abrir igualmente*. Después abre Terminal y descarga PyTorch.
 
 Los comandos están en `/Applications/zgenerator.app/Contents/Resources/bin`. Para desinstalar, ejecuta
-`zgen-setup --remove` desde esa carpeta y borra la app.
+`zgen-setup --remove` desde esa carpeta, que también quita el plugin OpenFX, y borra la app.
 
 ### Desde el código fuente
 
@@ -240,11 +240,12 @@ nodos ZGen seleccionados, los envía todos. La cola se procesa desde `zgen-gui` 
 
 ## Desde Natron y otros hosts OpenFX
 
-Un plugin OpenFX para Linux y Windows, `ZGenOFX`, genera el Z y lo entrega como imagen. Probado en Natron 2.5 y
+Un plugin OpenFX, `ZGenOFX`, genera el Z y lo entrega como imagen. Probado en Natron 2.5 y
 2.6, en Nuke 17 y en DaVinci Resolve Studio 21, en Linux. En Nuke es más cómodo el nodo de la sección anterior.
 
 El `.deb` lo instala en `/usr/OFX/Plugins`, y el instalador de Windows, si marcas su casilla, en
-`C:\Program Files\Common Files\OFX\Plugins`. Desde el código fuente, en Linux, compílalo (requiere g++ y zlib1g-dev) e
+`C:\Program Files\Common Files\OFX\Plugins`. En macOS, `zgen-setup --ofx` lo instala en `/Library/OFX/Plugins`.
+Desde el código fuente, en Linux, compílalo (requiere g++ y zlib1g-dev) e
 indica al host dónde está:
 
 ```bash
@@ -273,8 +274,8 @@ zgen_natron.add_menu()
 ### DaVinci Resolve
 
 Probado en DaVinci Resolve Studio 21 para Linux, con videos. Sin probar con secuencias de imágenes, clips con
-cambio de velocidad ni proyectos con gestión de color. En Windows (beta), el plugin está probado en un host
-de prueba, aún no en Resolve.
+cambio de velocidad ni proyectos con gestión de color. En Windows y macOS (beta), el plugin está probado
+en un host de prueba, aún no en Resolve.
 
 1. Instala el plugin y reinicia Resolve:
    - **Linux:** instala el `.deb` y ejecuta `zgen-setup` si aún no lo has hecho. Si compilaste el plugin desde
@@ -282,6 +283,10 @@ de prueba, aún no en Resolve.
    - **Windows:** en el instalador, marca *Plugin OpenFX para DaVinci Resolve*. Pide permiso de administrador.
      Después abre zgenerator una vez, para que descargue lo que necesita. Si ya tienes zgenerator instalado,
      basta con ejecutar `zgen-setup --ofx` en una terminal.
+   - **macOS:** usa el Resolve de la web de Blackmagic Design: el de la App Store puede no funcionar con plugins
+     de terceros. La primera vez que abres zgenerator, Terminal ofrece instalar el plugin: responde `y`. Si
+     zgenerator ya está configurado, y después de cada actualización, ejecuta esto en Terminal:
+     `/Applications/zgenerator.app/Contents/Resources/bin/zgen-setup --ofx`
 2. Añade `ZGenOFX`, del grupo `zgenerator`:
    - **Edit:** Effects > Open FX. Arrástralo desde Filters al clip, o desde Generators a la timeline.
    - **Color:** Effects. Arrástralo a un nodo.
@@ -299,7 +304,7 @@ Los EXR quedan en la carpeta `zgen` junto al video, o donde indique `Z file`, pa
 
 | Problema | Qué revisar |
 |---|---|
-| `ZGenOFX` no está en la lista | Que hayas reiniciado Resolve y que `ZGen.ofx.bundle` esté en `/usr/OFX/Plugins` (Linux, desde la 0.4.7) o en `C:\Program Files\Common Files\OFX\Plugins` (Windows, desde la 0.5.0b2) |
+| `ZGenOFX` no está en la lista | Que hayas reiniciado Resolve y que `ZGen.ofx.bundle` esté en `/usr/OFX/Plugins` (Linux, desde la 0.4.7) o en `C:\Program Files\Common Files\OFX\Plugins` (Windows, desde la 0.5.0b2) o en `/Library/OFX/Plugins` (macOS, desde la 0.5.0b3) |
 | Dice que zgenerator no está configurado | Abre zgenerator, o ejecuta `zgen-setup`, y espera a que termine la descarga |
 | La imagen sale negra | Falta el Z de ese frame: revisa `Status`, `Limit range` y `Frame offset`. Edit y Color no muestran el error |
 | El Z va desfasado un frame | Que `Frame offset` sea 1 |

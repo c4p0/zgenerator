@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Hector Capossiello
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// ZGen for OpenFX hosts (Natron, Nuke, Resolve...) on Linux and Windows. The buttons run `zgen` or `zgen-queue`
-// in another process; the image of the node is the Z that they write.
+// ZGen for OpenFX hosts (Natron, Nuke, Resolve...) on Linux, Windows and macOS. The buttons run `zgen` or
+// `zgen-queue` in another process; the image of the node is the Z that they write.
 
 #ifndef _WIN32
 #include <fcntl.h>
@@ -12,6 +12,11 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
+#ifdef __APPLE__
+#include <crt_externs.h>
+#define environ (*_NSGetEnviron())  // a plugin cannot use the variable
+#define st_mtim st_mtimespec
 #endif
 
 #include <chrono>
@@ -28,7 +33,7 @@
 #include "zexr.h"
 #ifdef _WIN32
 #include "win.h"
-#else
+#elif !defined(__APPLE__)
 extern char **environ;
 #endif
 
@@ -53,7 +58,6 @@ using Args = std::vector<std::string>;
 bool exists(const std::string &p) { return access(p.c_str(), F_OK) == 0; }
 bool is_absolute(const std::string &p) { return p[0] == '/'; }
 std::string clean_path(const std::string &p) { return p; }
-std::string installed_folder() { return "/usr/bin"; }
 
 bool file_info(const std::string &p, int64_t &mtime, int64_t &size) {
     struct stat st;
@@ -65,6 +69,15 @@ bool file_info(const std::string &p, int64_t &mtime, int64_t &size) {
 std::string variable(const char *name) {
     const char *v = getenv(name);
     return v ? v : "";
+}
+
+std::string installed_folder() {
+#ifdef __APPLE__  // where launcher.sh lets the plugin be installed from
+    const std::string bin = "/Applications/zgenerator.app/Contents/Resources/bin", own = variable("HOME") + bin;
+    return !exists(bin) && exists(own) ? own : bin;
+#else
+    return "/usr/bin";
+#endif
 }
 #endif
 
@@ -291,6 +304,7 @@ std::vector<char *> environment() {
     for (char **e = environ; *e; e++) {
         const std::string v = *e, name = v.substr(0, v.find('='));
         if (name == "LD_LIBRARY_PATH" || name == "LD_PRELOAD" || name == "PYTHONHOME" || name == "PYTHONPATH") continue;
+        if (name.rfind("DYLD_", 0) == 0 || name == "__PYVENV_LAUNCHER__") continue;  // macOS
         if (name == "OCIO" && v.find("/Resources/OpenColorIO-Configs/") != std::string::npos) continue;
         env.push_back(*e);
     }
@@ -301,7 +315,12 @@ std::vector<char *> environment() {
 // Runs it and waits. tick(output so far) returns false to cancel. Returns the exit code, -1 if cancelled.
 template <class F> int run(const std::string &exe, const Args &args, std::string &out, F tick) {
     int fd[2];
+#ifdef __APPLE__
+    if (pipe(fd) != 0) throw Error("Could not create a pipe");
+    fcntl(fd[0], F_SETFD, FD_CLOEXEC), fcntl(fd[1], F_SETFD, FD_CLOEXEC);
+#else
     if (pipe2(fd, O_CLOEXEC) != 0) throw Error("Could not create a pipe");
+#endif
     std::vector<char *> argv = {const_cast<char *>(exe.c_str())};
     for (const auto &a : args) argv.push_back(const_cast<char *>(a.c_str()));
     argv.push_back(nullptr);

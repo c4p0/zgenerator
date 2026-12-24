@@ -18,12 +18,12 @@ import pytest
 from zgenerator import cli
 
 ROOT = Path(__file__).parents[1]
-CXX = shutil.which(os.environ.get("CXX", "g++"))
-WIN = sys.platform == "win32"
+WIN, MAC = sys.platform == "win32", sys.platform == "darwin"
+CXX = shutil.which(os.environ.get("CXX", "c++" if MAC else "g++"))
 ZLIB = os.environ.get("ZLIB")  # in Windows: the folder made by ofx/zlib.sh
 D = "C:" if WIN else ""  # a full path needs it
 pytestmark = pytest.mark.skipif(
-    not CXX or not (sys.platform == "linux" or WIN and ZLIB), reason="needs g++, and in Windows $ZLIB"
+    not CXX or not (sys.platform == "linux" or MAC or WIN and ZLIB), reason="needs g++, and in Windows $ZLIB"
 )
 
 
@@ -340,7 +340,18 @@ def test_windows_paths(host):
     assert host("args")[0] == "//server/shots/a.mov"
 
 
-@pytest.mark.skipif(WIN, reason="Linux only")
+@pytest.mark.skipif(not MAC, reason="macOS only")
+def test_build_script_macos(tmp_path):
+    r = subprocess.run([ROOT / "ofx/build-macos.sh", tmp_path / "with space"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    plugin = tmp_path / "with space/ZGen.ofx.bundle/Contents/MacOS/ZGen.ofx"
+    out = lambda *a: subprocess.run([*a, plugin], capture_output=True, text=True, check=True).stdout  # noqa: E731
+    assert sorted(out("lipo", "-archs").split()) == ["arm64", "x86_64"]
+    for arch in ("arm64", "x86_64"):
+        assert sorted(out("nm", "-gUj", "-arch", arch).split()) == ["_OfxGetNumberOfPlugins", "_OfxGetPlugin"]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux only")
 def test_build_script(tmp_path):
     r = subprocess.run([ROOT / "ofx/build.sh", tmp_path / "with space"], capture_output=True, text=True)
     if r.returncode and ("zlib.h" in r.stderr or "libz.a" in r.stderr):

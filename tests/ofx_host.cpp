@@ -3,6 +3,10 @@
 // Minimal OpenFX host for test_ofx.py. Includes the plugin to reach its functions too.
 #include "../ofx/zgen.cpp"
 
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
+
 #include <iostream>
 #include <thread>
 
@@ -189,14 +193,17 @@ static void setup() {
 
 // With an argument, the plugin is that file, loaded as the hosts do.
 static OfxPlugin *load_plugin(int argc, char **argv) {
-#ifdef _WIN32
     if (argc > 1) {
+#ifdef _WIN32
         HMODULE file = LoadLibraryW(wide(argv[1]).c_str());
         if (!file) return nullptr;
         return reinterpret_cast<OfxPlugin *(*)(int)>(reinterpret_cast<void *>(GetProcAddress(file, "OfxGetPlugin")))(0);
-    }
+#else
+        void *file = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+        if (!file) std::cerr << dlerror() << "\n";
+        return file ? reinterpret_cast<OfxPlugin *(*)(int)>(dlsym(file, "OfxGetPlugin"))(0) : nullptr;
 #endif
-    (void)argc, (void)argv;
+    }
     return OfxGetPlugin(0);
 }
 

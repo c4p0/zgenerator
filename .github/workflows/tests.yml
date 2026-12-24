@@ -114,10 +114,44 @@ jobs:
           cp -R /tmp/dmg/zgenerator.app /Applications/
           hdiutil detach /tmp/dmg
       - run: packaging/smoke-test.sh /Applications/zgenerator.app/Contents/Resources/bin smoke
-      - name: Remove the environment
+      - name: Install the OpenFX plugin, load it and click its buttons
         run: |
+          bin=/Applications/zgenerator.app/Contents/Resources/bin
+          plugin=/Library/OFX/Plugins/ZGen.ofx.bundle
+          c++ -std=c++17 -I ofx/include tests/ofx_host.cpp -lz -o host
+          export ZGEN_QUEUE="$PWD/ofx-queue"
+          "$bin/../tools/ffmpeg" -v error -y -f lavfi -i testsrc2=s=320x180:r=24 -frames:v 4 "/tmp/a shot ñ.mov"
+          { printf 'set\tsource\t/tmp/a shot ñ.mov\nset\tsize\t140\nset\tframeOffset\t1\nclick\tgenerate\nget\tstatus\n'
+            printf 'render\t/tmp/z.raw\t0\t1\t320\t180\t4\t1\t1000\nclick\tqueue\nget\tstatus\n'; } > commands.txt
+          sudo "$bin/zgen-setup" --ofx
+          test "$(stat -f %Su "$plugin")" = root
+          # Installed again while a program has it open.
+          { cat commands.txt; sleep 5; echo; } | ./host "$plugin/Contents/MacOS/ZGen.ofx" > answers.txt &
+          sleep 2
+          sudo "$bin/zgen-setup" --ofx
+          wait $!
+          cat answers.txt
+          grep "Done: /tmp/zgen/a shot ñ_z.####.exr" answers.txt
+          grep "^0.320.180" answers.txt
+          grep "In the queue" answers.txt
+          test "$(find /tmp/zgen -name '*.exr' | wc -l)" -eq 4
+          ./host "$plugin/Contents/MacOS/ZGen.ofx" < /dev/null
+      - name: Install the OpenFX plugin as macOS does it, with the permission of an administrator
+        run: |
+          plugin=/Library/OFX/Plugins/ZGen.ofx.bundle
+          sudo rm -rf "$plugin"
+          sed -n "/<< 'EOF' ||/,/^EOF/p" packaging/macos/launcher.sh | sed '1d;$d' > ask.applescript
+          cat ask.applescript
+          # As root it does not show the window with the password.
+          sudo perl -e 'alarm 60; exec @ARGV' osascript ask.applescript \
+            /Applications/zgenerator.app/Contents/Resources/bin/zgen-setup --ofx "$HOME"
+          test -e "$plugin/Contents/MacOS/ZGen.ofx"
+      - name: Remove the environment and the plugin
+        run: |
+          sudo /Applications/zgenerator.app/Contents/Resources/bin/zgen-setup --remove-ofx
           /Applications/zgenerator.app/Contents/Resources/bin/zgen-setup --remove
           test ! -e "$HOME/Library/Application Support/zgenerator/venv"
+          test ! -e /Library/OFX/Plugins/ZGen.ofx.bundle
 
   package:
     runs-on: ubuntu-24.04

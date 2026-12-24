@@ -17,6 +17,8 @@ DATA="${XDG_DATA_HOME:-$HOME/Library/Application Support}/zgenerator"
 VENV="$DATA/venv"
 STAMP="$DATA/lock.sha256"
 NEED_GB=5
+PLUGINS=/Library/OFX/Plugins
+BUNDLE=ZGen.ofx.bundle
 NAME=$(basename "$0")
 
 ready() {
@@ -77,6 +79,57 @@ setup() {
     install_env
 }
 
+# The OpenFX plugin goes in a folder of the system: without permission, macOS asks for an administrator.
+plugin() { # --ofx or --remove-ofx
+    if [ "$1" = --ofx ]; then
+        case "$APP" in # where the plugin looks for zgenerator
+            /Applications/zgenerator.app/* | "$HOME"/Applications/zgenerator.app/*) ;;
+            *)
+                echo "Error: move zgenerator to the Applications folder first" >&2
+                return 1
+                ;;
+        esac
+    elif [ ! -e "$PLUGINS/$BUNDLE" ]; then
+        echo "The OpenFX plugin is not installed."
+        return 0
+    fi
+    if [ "$(id -u)" = 0 ]; then
+        change_plugin "$1" || return 1
+    else
+        echo "macOS asks for an administrator, to change $PLUGINS"
+        osascript - "$APP/bin/zgen-setup" "$1" "$HOME" > /dev/null << 'EOF' || return 1
+on run {setup, action, home}
+    do shell script "HOME=" & quoted form of home & " " & quoted form of setup & " " & action with administrator privileges
+end run
+EOF
+    fi
+    if [ "$1" = --ofx ]; then
+        echo "OpenFX plugin installed. Restart DaVinci Resolve or the program where you use it."
+    else
+        echo "OpenFX plugin removed."
+    fi
+}
+
+change_plugin() {
+    umask 022
+    if [ "$1" = --ofx ]; then
+        # Next to it and then renamed: a program may have the old one open.
+        mkdir -p "$PLUGINS" && rm -rf "$PLUGINS/.$BUNDLE.new" &&
+            cp -RX "$APP/ofx/$BUNDLE" "$PLUGINS/.$BUNDLE.new" || return 1
+    fi
+    rm -rf "${PLUGINS:?}/$BUNDLE" || return 1
+    [ "$1" != --ofx ] || mv "$PLUGINS/.$BUNDLE.new" "$PLUGINS/$BUNDLE"
+}
+
+offer_plugin() {
+    if diff -r "$APP/ofx/$BUNDLE" "$PLUGINS/$BUNDLE" > /dev/null 2>&1; then return 0; fi
+    printf 'Install the OpenFX plugin for DaVinci Resolve and other programs? [y/N] '
+    read -r answer || answer=n
+    case "$answer" in
+        y | Y | yes | s | S | si) plugin --ofx || echo "To try again: $APP/bin/zgen-setup --ofx" ;;
+    esac
+}
+
 if [ "$NAME" = zgen-setup ]; then
     case "${1:-}" in
         "" | --yes) setup "$@" ;;
@@ -85,16 +138,19 @@ if [ "$NAME" = zgen-setup ]; then
             rm -f "$STAMP" "$DATA/setup.command"
             rmdir "$DATA" 2> /dev/null || true
             echo "Removed. The downloaded models and your queue are not touched."
+            [ ! -e "$PLUGINS/$BUNDLE" ] || plugin --remove-ofx
             ;;
+        --ofx | --remove-ofx) plugin "$1" ;;
         --gui) # opened in Terminal by zgen-gui
             if setup; then
+                offer_plugin
                 open "$(dirname "$(dirname "$APP")")"
             else
                 printf 'Press Enter to close '
                 read -r _ || true
             fi
             ;;
-        *) echo "usage: zgen-setup [--yes | --remove]" ;;
+        *) echo "usage: zgen-setup [--yes | --remove | --ofx | --remove-ofx]" ;;
     esac
     exit
 fi
@@ -118,7 +174,7 @@ if ! ready; then
         chmod +x "$DATA/setup.command"
         exec open -a Terminal "$DATA/setup.command"
     else
-        echo "Error: zgenerator is not set up yet. Run 'zgen-setup' in a terminal" >&2
+        echo "Error: zgenerator is not set up yet. Open it once, or run zgen-setup in a terminal" >&2
         exit 1
     fi
 fi
