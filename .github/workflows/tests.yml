@@ -146,6 +146,17 @@ jobs:
           sudo perl -e 'alarm 60; exec @ARGV' osascript ask.applescript \
             /Applications/zgenerator.app/Contents/Resources/bin/zgen-setup --ofx "$HOME"
           test -e "$plugin/Contents/MacOS/ZGen.ofx"
+      - name: Compare the GPU with the CPU, with the real models
+        continue-on-error: true # GitHub does not promise a usable GPU
+        run: |
+          bin=/Applications/zgenerator.app/Contents/Resources/bin
+          for device in mps cpu; do time "$bin/zgen" "/tmp/a shot ñ.mov" -o "/tmp/$device/z.####.exr" --device $device; done
+          "$HOME/Library/Application Support/zgenerator/venv/bin/python" - <<'EOF'
+          import OpenImageIO as oiio, numpy as np
+          for i in range(1, 5):
+              a, b = (oiio.ImageBuf(f"/tmp/{d}/z.{i:04d}.exr").get_pixels(oiio.FLOAT) for d in ("mps", "cpu"))
+              print(f"frame {i}: mean error {np.abs(a - b).mean() / np.ptp(b):.4%} of the range {np.ptp(b):.3f}")
+          EOF
       - name: Remove the environment and the plugin
         run: |
           sudo /Applications/zgenerator.app/Contents/Resources/bin/zgen-setup --remove-ofx
